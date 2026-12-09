@@ -18,7 +18,7 @@ from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 
-from . import database, migracoes, models, seed  # noqa: F401
+from . import calculations, database, migracoes, models, seed  # noqa: F401
 from .risco5419 import modelos as models_risco5419  # noqa: F401
 from .risco5419 import ng
 from .risco5419.modelos import MunicipioNG
@@ -36,6 +36,22 @@ def _seed_municipios_ng(db):
     ng.importar_csv(db, str(NG_MUNICIPIOS_CSV), NG_MUNICIPIOS_REFERENCIA)
 
 
+def _recalcular_paineis_de_todos_os_projetos(db):
+    """Recalcula os painéis de todo projeto já existente, toda vez que o app
+    sobe — não é uma migração "de uma vez só": projetos abertos com uma
+    versão mais antiga do app guardam no banco os valores de P/Q/demanda que
+    foram calculados da ÚLTIMA vez (ex.: com o bug de dupla contagem de
+    cargas, antes da correção); só abrir a tela "Cargas e Demanda" NÃO
+    recalcula nada, só lê o que já está salvo. Rodar isso aqui garante que
+    qualquer correção na lógica de cálculo (esta ou uma futura) se aplica
+    sozinha a projetos antigos assim que o usuário atualiza o programa, sem
+    precisar editar e salvar cada painel/equipamento manualmente só pra
+    "destravar" o recálculo."""
+    for projeto in db.query(models.Projeto).all():
+        calculations.recalcular_paineis_projeto(db, projeto.id)
+    db.commit()
+
+
 def criar_app(pasta_dados=None, static_dir=None) -> FastAPI:
     """Monta o app FastAPI contra uma pasta de dados já resolvida (ou a
     pasta padrão, se `pasta_dados` for None). Separado em função para os
@@ -48,6 +64,7 @@ def criar_app(pasta_dados=None, static_dir=None) -> FastAPI:
     with Sessao() as db:
         seed.seed_if_empty(db)
         _seed_municipios_ng(db)
+        _recalcular_paineis_de_todos_os_projetos(db)
 
     app = FastAPI(title="Calc 54")
 

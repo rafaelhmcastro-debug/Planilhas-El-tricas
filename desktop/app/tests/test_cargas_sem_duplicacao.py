@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from fastapi.testclient import TestClient  # noqa: E402
 from openpyxl import load_workbook  # noqa: E402
 
-from app import calculations, models  # noqa: E402
+from app import calculations, database, models  # noqa: E402
 from app.main import criar_app  # noqa: E402
 
 
@@ -128,6 +128,47 @@ class TestCargasSemContagemDuplicada(unittest.TestCase):
         p_inst_na_planilha = linha_total[6]  # coluna "P inst. (kW)"
         self.assertAlmostEqual(p_inst_na_planilha, painel_top["potencia_instalada_kw"], places=2)
         self.assertAlmostEqual(p_inst_na_planilha, 95.05, places=2)
+
+
+class TestRecalculaAoSubirOApp(unittest.TestCase):
+    """Um projeto salvo com uma versão antiga do app (com o bug da dupla
+    contagem, por exemplo) guarda no banco o valor ERRADO calculado da
+    última vez - só abrir a tela não recalcula nada, já que ela apenas lê o
+    que está salvo. `criar_app()` agora recalcula os painéis de todos os
+    projetos toda vez que sobe (ver `_recalcular_paineis_de_todos_os_projetos`
+    em app/main.py) - simula isso aqui corrompendo o valor salvo por fora
+    (como se fosse de uma versão antiga) e confere que o valor volta a ficar
+    certo só de subir o app de novo, sem precisar editar/salvar nada."""
+
+    def test_valor_salvo_errado_e_corrigido_ao_subir_o_app_de_novo(self):
+        tmp = tempfile.mkdtemp(prefix="pe_desktop_recalculo_boot_")
+        pasta = Path(tmp)
+
+        c = TestClient(criar_app(pasta_dados=pasta))
+        pid = c.post("/api/projetos", json={"numero_projeto": "2026-01-0200", "nome_projeto": "Recalculo no boot"}).json()["id"]
+        c.post(f"/api/projetos/{pid}/paineis", json={"tag": "TOP", "tensao_v": 380, "num_fases": 3, "fator_diversidade": 1.0})
+        equip = c.post(f"/api/projetos/{pid}/equipamentos", json={
+            "tag": "M-01", "tipo_carga": "motor", "potencia_valor": 10.0, "potencia_unidade": "kW",
+            "rendimento": 1.0, "tensao_v": 380, "num_fases": 3, "fator_potencia": 0.92, "fator_demanda": 1.0,
+            "painel_transformador_tag": "TOP",
+        }).json()
+        painel_certo = next(p for p in c.get(f"/api/projetos/{pid}/paineis").json() if p["tag"] == "TOP")
+        self.assertAlmostEqual(painel_certo["potencia_instalada_kw"], equip["potencia_ativa_calc_kw"], places=6)
+
+        # Corrompe o valor salvo "por fora", simulando um cálculo antigo e
+        # errado que ficou gravado de uma versão anterior do app.
+        engine = database.criar_engine(pasta)
+        Sessao = database.criar_fabrica_sessao(engine)
+        with Sessao() as db:
+            painel = db.query(models.PainelTransformador).filter_by(projeto_id=pid, tag="TOP").one()
+            painel.potencia_instalada_kw = painel_certo["potencia_instalada_kw"] * 2  # valor errado de propósito
+            db.commit()
+
+        # "Reabre o programa" (nova instância do app contra a mesma pasta de
+        # dados) - isso sozinho já deve corrigir o valor, sem tocar em nada.
+        c2 = TestClient(criar_app(pasta_dados=pasta))
+        painel_depois = next(p for p in c2.get(f"/api/projetos/{pid}/paineis").json() if p["tag"] == "TOP")
+        self.assertAlmostEqual(painel_depois["potencia_instalada_kw"], painel_certo["potencia_instalada_kw"], places=6)
 
 
 class TestAvisoPotenciaDivergente(unittest.TestCase):
