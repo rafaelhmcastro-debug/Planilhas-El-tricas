@@ -1,55 +1,84 @@
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, JSON, Text
-from sqlalchemy.orm import relationship
+"""
+Modelos de Autenticação e Autorização
+"""
 from datetime import datetime
+from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Text, JSON
+from sqlalchemy.orm import relationship
+
 from .database import Base
 
 
 class Usuario(Base):
     __tablename__ = "usuarios"
 
-    id = Column(Integer, primary_key=True)
-    username = Column(String(50), unique=True, nullable=False, index=True)
-    email = Column(String(255), unique=True, nullable=False, index=True)
-    empresa = Column(String(255), nullable=False)
+    id = Column(Integer, primary_key=True, index=True)
+    username = Column(String(50), unique=True, index=True, nullable=False)
+    email = Column(String(100), unique=True, index=True, nullable=False)
+    empresa = Column(String(100), nullable=False)
     senha_hash = Column(String(255), nullable=False)
-    ativo = Column(Boolean, default=True)
+
+    # Status
+    ativo = Column(Boolean, default=False)
     aprovado = Column(Boolean, default=False)
-    role = Column(String(50), default="user")
+    role = Column(String(20), default="user")  # admin, user
+
+    # Auditoria
     data_criacao = Column(DateTime, default=datetime.utcnow)
     data_aprovacao = Column(DateTime, nullable=True)
     aprovado_por_id = Column(Integer, ForeignKey("usuarios.id"), nullable=True)
 
-    solicitacoes = relationship("SolicitacaoUsuario", back_populates="usuario", foreign_keys="SolicitacaoUsuario.usuario_id")
+    # Relacionamentos
     logs = relationship("AccessLog", back_populates="usuario")
+    aprovado_por = relationship("Usuario", remote_side=[id])
+
+    def __repr__(self):
+        return f"<Usuario {self.username}>"
 
 
 class SolicitacaoUsuario(Base):
     __tablename__ = "solicitacoes_usuario"
 
-    id = Column(Integer, primary_key=True)
+    id = Column(Integer, primary_key=True, index=True)
     username = Column(String(50), nullable=False)
-    email = Column(String(255), nullable=False)
-    empresa = Column(String(255), nullable=False)
+    email = Column(String(100), nullable=False)
+    empresa = Column(String(100), nullable=False)
     senha_hash = Column(String(255), nullable=False)
-    status = Column(String(50), default="pendente")
+
+    # Status
+    status = Column(String(20), default="pendente")  # pendente, aprovado, rejeitado
+
+    # Auditoria
     data_solicitacao = Column(DateTime, default=datetime.utcnow)
     data_decisao = Column(DateTime, nullable=True)
-    usuario_id = Column(Integer, ForeignKey("usuarios.id"), nullable=True)
     decidido_por_id = Column(Integer, ForeignKey("usuarios.id"), nullable=True)
     motivo_rejeicao = Column(Text, nullable=True)
 
-    usuario = relationship("Usuario", back_populates="solicitacoes", foreign_keys=[usuario_id])
+    # Relacionamentos
+    decidido_por = relationship("Usuario", foreign_keys=[decidido_por_id])
+
+    def __repr__(self):
+        return f"<SolicitacaoUsuario {self.username} - {self.status}>"
 
 
 class AccessLog(Base):
     __tablename__ = "access_logs"
 
-    id = Column(Integer, primary_key=True)
-    usuario_id = Column(Integer, ForeignKey("usuarios.id"), nullable=True)
-    ip_address = Column(String(50), nullable=True)
-    data_hora = Column(DateTime, default=datetime.utcnow)
-    acao = Column(String(100), nullable=False)
-    projeto_id = Column(Integer, nullable=True)
-    detalhes = Column(JSON, nullable=True)
+    id = Column(Integer, primary_key=True, index=True)
+    usuario_id = Column(Integer, ForeignKey("usuarios.id"), nullable=False, index=True)
 
+    # Acesso
+    ip_address = Column(String(50), nullable=True)
+    data_hora = Column(DateTime, default=datetime.utcnow, index=True)
+
+    # Ação
+    acao = Column(String(50), nullable=False, index=True)  # login, logout, criar_projeto, etc
+    projeto_id = Column(Integer, nullable=True)
+
+    # Detalhes
+    detalhes = Column(JSON, nullable=True)  # dados extras em formato JSON
+
+    # Relacionamentos
     usuario = relationship("Usuario", back_populates="logs")
+
+    def __repr__(self):
+        return f"<AccessLog {self.usuario_id} - {self.acao}>"

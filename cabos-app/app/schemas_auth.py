@@ -1,7 +1,12 @@
-from pydantic import BaseModel, Field
-from typing import Optional
+"""
+Schemas de Autenticação (Pydantic)
+"""
 from datetime import datetime
+from typing import Optional
+from pydantic import BaseModel, EmailStr, Field
 
+
+# ==================== LOGIN ====================
 
 class LoginRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=50)
@@ -10,16 +15,18 @@ class LoginRequest(BaseModel):
 
 class LoginResponse(BaseModel):
     access_token: str
-    token_type: str
-    usuario: 'UsuarioResponse'
+    token_type: str = "bearer"
+    usuario: "UsuarioResponse"
 
+
+# ==================== CADASTRO ====================
 
 class CadastroRequest(BaseModel):
-    username: str = Field(..., min_length=3, max_length=50, pattern="^[a-zA-Z0-9_-]+$")
-    email: str = Field(..., min_length=5)
+    username: str = Field(..., min_length=3, max_length=50)
+    email: EmailStr
     empresa: str = Field(..., min_length=1, max_length=100)
     senha: str = Field(..., min_length=8)
-    confirmar_senha: str = Field(..., min_length=8)
+    confirmar_senha: str
 
 
 class CadastroResponse(BaseModel):
@@ -27,23 +34,21 @@ class CadastroResponse(BaseModel):
     username: str
     email: str
     empresa: str
-    status: str
+    status: str = "pendente"
     data_solicitacao: datetime
 
-    class Config:
-        from_attributes = True
 
+# ==================== USUARIO ====================
 
 class UsuarioResponse(BaseModel):
     id: int
     username: str
     email: str
     empresa: str
-    role: str
     ativo: bool
     aprovado: bool
+    role: str
     data_criacao: datetime
-    data_aprovacao: Optional[datetime] = None
 
     class Config:
         from_attributes = True
@@ -54,15 +59,15 @@ class UsuarioAdmin(BaseModel):
     username: str
     email: str
     empresa: str
-    role: str
     ativo: bool
     aprovado: bool
+    role: str
     data_criacao: datetime
-    data_aprovacao: Optional[datetime] = None
+    data_aprovacao: Optional[datetime]
+    aprovado_por_id: Optional[int]
 
-    class Config:
-        from_attributes = True
 
+# ==================== SOLICITACOES ====================
 
 class SolicitacaoResponse(BaseModel):
     id: int
@@ -71,7 +76,8 @@ class SolicitacaoResponse(BaseModel):
     empresa: str
     status: str
     data_solicitacao: datetime
-    data_decisao: Optional[datetime] = None
+    data_decisao: Optional[datetime]
+    motivo_rejeicao: Optional[str]
 
     class Config:
         from_attributes = True
@@ -79,24 +85,30 @@ class SolicitacaoResponse(BaseModel):
 
 class AprovarSolicitacaoRequest(BaseModel):
     solicitacao_id: int
-    aprovar: bool
+    aprovar: bool = True
     motivo_rejeicao: Optional[str] = None
 
 
+# ==================== LOGS ====================
+
 class AccessLogResponse(BaseModel):
     id: int
-    usuario_id: Optional[int] = None
-    username: Optional[str] = None
+    usuario_id: int
+    username: Optional[str]
     acao: str
     data_hora: datetime
-    ip_address: Optional[str] = None
-    projeto_id: Optional[int] = None
-    detalhes: Optional[dict] = None
+    ip_address: Optional[str]
+    projeto_id: Optional[int]
+    detalhes: Optional[dict]
 
     class Config:
         from_attributes = True
 
 
-class AlterarSenhaRequest(BaseModel):
-    senha_atual: str = Field(..., min_length=6)
-    nova_senha: str = Field(..., min_length=8)
+class FiltroLogsRequest(BaseModel):
+    data_inicio: Optional[datetime] = None
+    data_fim: Optional[datetime] = None
+    usuario_id: Optional[int] = None
+    acao: Optional[str] = None
+    skip: int = 0
+    limit: int = 100
