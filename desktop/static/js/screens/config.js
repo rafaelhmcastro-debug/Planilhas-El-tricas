@@ -55,7 +55,7 @@ const TelaConfig = (() => {
         <td>${Util.esc(i.tensao_isolamento || "")}</td><td>${Util.esc(i.construcao_basica || "")}</td><td class="num">${i.num_condutores}</td>
         <td class="num">${Util.fmt(i.secao_nominal_mm2, 1)}</td><td class="num">${Util.fmt(i.diametro_externo_nominal_mm, 2)}</td>
         <td class="num">${Util.fmt(i.peso_kg_km, 0)}</td><td class="num">${Util.fmt(i.resistencia_condutor_20c_ohm_km, 4)}</td><td class="num">${Util.fmt(i.reatancia_ohm_km, 3)}</td>
-        <td><small>${Util.esc(i.fonte_datasheet || "")}</small></td>
+        <td><small class="truncado" title="${Util.esc(i.fonte_datasheet || "")}">${Util.esc(i.fonte_datasheet || "")}</small></td>
         <td class="acoes-col">${soLeitura ? '<small style="color:#999">apenas leitura</small>' : `<button class="link" data-editar="${i.id}">editar</button> · <button class="link perigo" data-excluir="${i.id}">excluir</button>`}</td></tr>`).join("") || '<tr><td colspan="14" class="vazio">Nenhum cabo no catálogo.</td></tr>';
       if (!soLeitura) {
         cont.querySelectorAll("[data-editar]").forEach((b) => b.addEventListener("click", () => formCabo(itens.find((x) => x.id === Number(b.dataset.editar)))));
@@ -166,7 +166,7 @@ const TelaConfig = (() => {
         <td class="num">${Util.fmt(i.diametro_nominal_mm, 0)}</td><td class="num">${Util.fmt(i.parede_mm, 2)}</td><td class="num">${Util.fmt(i.diametro_externo_mm, 2)}</td>
         <td class="num">${Util.fmt(i.diametro_interno_mm, 2)}</td><td class="num">${Util.fmt(i.area_util_mm2, 0)}</td>
         <td class="num">${Util.fmt(i.largura_nominal_mm, 0)}</td><td class="num">${Util.fmt(i.altura_nominal_mm, 0)}</td><td class="num">${Util.fmt(i.largura_util_mm, 0)}</td>
-        <td><small>${Util.esc(i.fonte_datasheet || "")}</small></td></tr>`).join("") || '<tr><td colspan="12" class="vazio">Nenhum item.</td></tr>';
+        <td><small class="truncado" title="${Util.esc(i.fonte_datasheet || "")}">${Util.esc(i.fonte_datasheet || "")}</small></td></tr>`).join("") || '<tr><td colspan="12" class="vazio">Nenhum item.</td></tr>';
     };
     desenhar(itens);
     cont.querySelector("#filtro-infra").addEventListener("input", (e) => {

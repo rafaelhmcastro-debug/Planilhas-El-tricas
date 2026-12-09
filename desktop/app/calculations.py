@@ -59,6 +59,24 @@ def recalcular_equipamento(db: Session, equip: models.Equipamento, recalcular_pa
         recalcular_paineis_projeto(db, equip.projeto_id)
 
 
+def info_potencia_tipo_painel(equip: models.Equipamento) -> Optional[dict]:
+    """Aviso não bloqueante: um equipamento tipo "painel/quadro" tem P sempre
+    calculado pela soma das cargas a jusante (nunca pelo valor digitado — ver
+    `recalcular_paineis_projeto`). Se ele ainda tem uma potência digitada de
+    antes (cadastro anterior a essa regra), compara os dois só para poder
+    avisar a diferença — o valor digitado nunca entra em nenhuma soma.
+    Devolve None se não se aplica (não é tipo painel/quadro)."""
+    if equip.tipo_carga != schemas.TIPO_CARGA_PAINEL:
+        return None
+    if equip.potencia_valor is None or equip.potencia_ativa_calc_kw is None:
+        return {"divergente": False, "digitado_kw": None, "calculado_kw": equip.potencia_ativa_calc_kw}
+    unidade = equip.potencia_unidade or "kW"
+    digitado_kw = equip.potencia_valor if unidade == "kVA" else equip.potencia_valor * core_equipamentos.FATOR_UNIDADE_KW.get(unidade, 1.0)
+    calculado_kw = equip.potencia_ativa_calc_kw
+    divergente = (digitado_kw > 0.05) if calculado_kw == 0 else (abs(digitado_kw - calculado_kw) / calculado_kw > 0.02)
+    return {"divergente": divergente, "digitado_kw": digitado_kw, "calculado_kw": calculado_kw}
+
+
 # ---------------------------------------------------------------------------
 # Painéis / transformadores (regra 11 + hierarquia até o TOP, D2)
 # ---------------------------------------------------------------------------

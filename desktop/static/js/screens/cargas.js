@@ -40,6 +40,33 @@ const TelaCargas = (() => {
     return s;
   }
 
+  const FATOR_UNIDADE_KW = { kW: 1, W: 0.001, CV: 0.7355, HP: 0.7457 }; // mesmos fatores de core/eletrica.py
+
+  // Requisito (aviso não bloqueante): um equipamento tipo "painel/quadro" tem
+  // P/Q sempre calculados pela soma das cargas a jusante (nunca pelo valor
+  // digitado) — se ele AINDA tem uma potência digitada de antes (registro
+  // antigo), compara os dois só pra avisar, sem bloquear nem usar o valor
+  // digitado em nenhuma conta.
+  function infoPotenciaCalculada(e) {
+    if (e.tipo_carga !== "painel/quadro") return null;
+    if (e.potencia_valor === null || e.potencia_valor === undefined || e.potencia_ativa_calc_kw == null) {
+      return { divergente: false };
+    }
+    const digitadoKw = e.potencia_unidade === "kVA" ? e.potencia_valor : e.potencia_valor * (FATOR_UNIDADE_KW[e.potencia_unidade] ?? 1);
+    const calc = e.potencia_ativa_calc_kw;
+    const divergente = calc === 0 ? digitadoKw > 0.05 : Math.abs(digitadoKw - calc) / calc > 0.02;
+    return { divergente, digitadoKw, calc };
+  }
+
+  function indicadorPainelHtml(e) {
+    const info = infoPotenciaCalculada(e);
+    if (!info) return "";
+    if (!info.divergente) {
+      return ' <span class="badge info" title="P, Q, S e In vêm da soma das cargas alimentadas por este equipamento (não de um valor digitado).">← calculado</span>';
+    }
+    return ` <span class="badge alerta" title="Valor digitado (${Util.fmt(info.digitadoKw)} kW) diverge do calculado pela soma das cargas a jusante (${Util.fmt(info.calc)} kW). O digitado foi ignorado — só o calculado entra na soma.">⚠ calculado (${Util.fmt(info.calc)} kW ≠ digitado ${Util.fmt(info.digitadoKw)} kW)</span>`;
+  }
+
   function painelHtml(no, nivel) {
     const p = no.painel;
     const outros = paineisCache.filter((x) => x.id !== p.id);
@@ -89,7 +116,7 @@ const TelaCargas = (() => {
         <table class="grid">
           <thead><tr><th>Carga</th><th>Descrição</th><th>Fases</th><th class="num">P (kW)</th><th class="num">Q (kvar)</th><th class="num">S (kVA)</th><th class="num">In (A)</th><th class="num">FD</th><th class="num">Pd (kW)</th></tr></thead>
           <tbody>
-            ${no.equipamentos.map((e) => `<tr><td>${Util.esc(e.tag)}</td><td>${Util.esc(e.descricao || "-")}</td><td>${fases(e)}</td>
+            ${no.equipamentos.map((e) => `<tr><td>${Util.esc(e.tag)}${indicadorPainelHtml(e)}</td><td><span class="truncado" title="${Util.esc(e.descricao || "")}">${Util.esc(e.descricao || "-")}</span></td><td>${fases(e)}</td>
               <td class="num">${Util.fmt(e.potencia_ativa_calc_kw)}</td><td class="num">${Util.fmt(e.potencia_reativa_calc_kvar)}</td>
               <td class="num">${Util.fmt(e.potencia_aparente_calc_kva)}</td><td class="num">${Util.fmt(e.corrente_nominal_a)}</td>
               <td class="num">${Util.fmt(e.fator_demanda)}</td><td class="num">${Util.fmt(e.potencia_demanda_kw)}</td></tr>`).join("")}

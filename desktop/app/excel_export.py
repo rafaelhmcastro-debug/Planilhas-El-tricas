@@ -189,7 +189,11 @@ def exportar_cargas_demanda(db: Session, projeto: models.Projeto) -> bytes:
         tags_diretas = {e.tag for e in por_painel.get(p.tag, [])}
         sp = sq = spd = sqd = si = 0.0
         for e in por_painel.get(p.tag, []):
-            escreve([nivel + 1, f"{ind}    {e.tag}", e.descricao, e.tipo_carga, e.tensao_v,
+            info = calculations.info_potencia_tipo_painel(e)
+            rotulo = f"{ind}    {e.tag}"
+            if info:
+                rotulo += " ⚠ calculado, diverge do digitado" if info["divergente"] else " (calculado pela soma das cargas a jusante)"
+            escreve([nivel + 1, rotulo, e.descricao, e.tipo_carga, e.tensao_v,
                      _fases_txt(e.num_fases, e.possui_neutro, e.possui_terra),
                      _r(e.potencia_ativa_calc_kw), _r(e.potencia_reativa_calc_kvar), e.fator_demanda,
                      _r(e.potencia_demanda_kw), _r(e.potencia_demanda_reativa_kvar), _r(e.potencia_aparente_calc_kva),

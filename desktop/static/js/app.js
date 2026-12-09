@@ -29,7 +29,7 @@ const App = (() => {
       <label style="font-size:12.5px;opacity:.85">Projeto ativo:</label>
       <select id="sel-projeto">
         <option value="">— selecione um projeto —</option>
-        ${projetos.map((p) => `<option value="${p.id}" ${ativo && ativo.id === p.id ? "selected" : ""}>${Util.esc(p.numero_projeto)} — ${Util.esc(p.nome_projeto)}</option>`).join("")}
+        ${projetos.map((p) => `<option value="${p.id}" ${ativo && ativo.id === p.id ? "selected" : ""}>${Util.esc(p.numero_projeto)} — ${Util.esc(Util.truncar(p.nome_projeto, 40))}</option>`).join("")}
       </select>
       ${ativo ? `<span class="tag">${Util.esc(ativo.revisao || "")}</span>` : ""}
     `;

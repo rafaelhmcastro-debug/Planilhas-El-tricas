@@ -135,6 +135,11 @@ table.grid td.num, table.grid th.num { text-align: right; font-variant-numeric: 
 table.grid tr.subtotal td { background: #FBE3D9; font-weight: 600; }
 table.grid tr.total td { background: var(--crepusculo); color: var(--papel); font-weight: 700; }
 
+/* Texto livre (descrição, observação, fonte do datasheet…) em célula de
+   tabela: nunca estoura a largura reservada — trunca com reticências; passe
+   o texto completo em `title=` pra aparecer ao passar o mouse. */
+.truncado { display: inline-block; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+
 .badge { display: inline-block; padding: 2px 8px; border-radius: var(--raio); font-family: var(--fonte-titulo); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
 .badge.ok { background: #E3F1EA; color: var(--verde); }
 .badge.alerta { background: #FBE4E2; color: var(--vermelho); }

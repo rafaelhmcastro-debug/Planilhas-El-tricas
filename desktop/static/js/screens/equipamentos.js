@@ -52,7 +52,7 @@ const TelaEquipamentos = (() => {
   function linha(e) {
     return `<tr>
       <td><strong>${Util.esc(e.tag)}</strong></td>
-      <td>${Util.esc(e.descricao || "-")}</td>
+      <td><span class="truncado" title="${Util.esc(e.descricao || "")}">${Util.esc(e.descricao || "-")}</span></td>
       <td>${Util.esc(e.tipo_carga || "-")}</td>
       <td>${e.potencia_valor === null || e.potencia_valor === undefined ? "-" : `${Util.fmt(e.potencia_valor)} ${Util.esc(e.potencia_unidade)}`}</td>
       <td>${Util.fmt(e.rendimento)}</td>
@@ -90,11 +90,6 @@ const TelaEquipamentos = (() => {
             <select name="tipo_carga" id="campo-tipo-carga">
               ${["motor", "iluminação", "tomada", "climatização", "aquecimento", "painel/quadro", "outro"].map((t) => `<option ${v("tipo_carga", "motor") === t ? "selected" : ""}>${t}</option>`).join("")}
             </select>
-          </div>
-          <div class="campo info-box" data-nota-painel style="display:none">
-            Equipamento tipo "painel/quadro": P, Q, S e In são calculados automaticamente pela soma das cargas
-            alimentadas por ele (ver TAG dele em "Alimentado pelo painel/transformador" de outros equipamentos, e a
-            tela "Cargas e Demanda"). Potência, rendimento e fator de potência não se aplicam e são ignorados.
           </div>
           <div class="campo" data-oculta-se-painel>
             <label>Potência *</label>
@@ -150,6 +145,12 @@ const TelaEquipamentos = (() => {
           <div class="kpi"><div class="valor">${Util.fmt(e.corrente_nominal_a)}</div><div class="rotulo">In (A)</div></div>
           <div class="kpi"><div class="valor">${Util.fmt(e.potencia_demanda_kw)}</div><div class="rotulo">Pd (kW)</div></div>
         </div>` : `<div class="info-box" style="margin-top:12px">As potências P, Q, S e a corrente In são calculadas ao salvar.</div>`}
+
+        <div class="info-box" data-nota-painel style="display:none;margin-top:12px">
+          Equipamento tipo "painel/quadro": P, Q, S e In são calculados automaticamente pela soma das cargas
+          alimentadas por ele (ver TAG dele em "Alimentado pelo painel/transformador" de outros equipamentos, e a
+          tela "Cargas e Demanda"). Potência, rendimento e fator de potência não se aplicam e são ignorados.
+        </div>
 
         <div class="modal-footer">
           <button type="button" class="btn secundario" data-fechar>Cancelar</button>

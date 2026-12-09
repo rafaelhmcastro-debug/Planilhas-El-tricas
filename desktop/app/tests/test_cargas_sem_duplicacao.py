@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from fastapi.testclient import TestClient  # noqa: E402
 from openpyxl import load_workbook  # noqa: E402
 
+from app import calculations, models  # noqa: E402
 from app.main import criar_app  # noqa: E402
 
 
@@ -127,6 +128,44 @@ class TestCargasSemContagemDuplicada(unittest.TestCase):
         p_inst_na_planilha = linha_total[6]  # coluna "P inst. (kW)"
         self.assertAlmostEqual(p_inst_na_planilha, painel_top["potencia_instalada_kw"], places=2)
         self.assertAlmostEqual(p_inst_na_planilha, 95.05, places=2)
+
+
+class TestAvisoPotenciaDivergente(unittest.TestCase):
+    """Caso 3 dos critérios de aceite (bug da dupla contagem): um equipamento
+    tipo "painel/quadro" com uma potência digitada de um cadastro antigo deve
+    gerar um aviso (não bloqueante) quando esse valor diverge do calculado
+    pela soma das cargas a jusante — mas o valor digitado nunca é usado em
+    nenhuma soma (só o calculado). `info_potencia_tipo_painel` não acessa o
+    banco, então dá pra testar com um objeto solto, sem precisar de sessão."""
+
+    def test_diverge_quando_digitado_e_calculado_ficam_longe(self):
+        e = models.Equipamento(
+            tipo_carga="painel/quadro", potencia_valor=10.00, potencia_unidade="kW",
+            potencia_ativa_calc_kw=9.20,
+        )
+        info = calculations.info_potencia_tipo_painel(e)
+        self.assertTrue(info["divergente"])
+        self.assertAlmostEqual(info["digitado_kw"], 10.00, places=6)
+        self.assertAlmostEqual(info["calculado_kw"], 9.20, places=6)
+
+    def test_nao_diverge_dentro_da_tolerancia(self):
+        e = models.Equipamento(
+            tipo_carga="painel/quadro", potencia_valor=9.21, potencia_unidade="kW",
+            potencia_ativa_calc_kw=9.20,
+        )
+        info = calculations.info_potencia_tipo_painel(e)
+        self.assertFalse(info["divergente"])
+
+    def test_nao_se_aplica_fora_do_tipo_painel_quadro(self):
+        e = models.Equipamento(
+            tipo_carga="motor", potencia_valor=10.00, potencia_unidade="kW", potencia_ativa_calc_kw=9.20,
+        )
+        self.assertIsNone(calculations.info_potencia_tipo_painel(e))
+
+    def test_sem_potencia_digitada_nao_diverge(self):
+        e = models.Equipamento(tipo_carga="painel/quadro", potencia_valor=None, potencia_ativa_calc_kw=9.20)
+        info = calculations.info_potencia_tipo_painel(e)
+        self.assertFalse(info["divergente"])
 
 
 if __name__ == "__main__":

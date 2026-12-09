@@ -9,6 +9,18 @@ const Util = (() => {
     return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   }
 
+  // Abrevia um texto num limite de caracteres, cortando num espaço (nunca no
+  // meio de uma palavra) quando há um razoavelmente perto do limite — usado
+  // onde o CSS (text-overflow/ellipsis) não dá, como o texto de <option>
+  // dentro de um <select> fechado.
+  function truncar(texto, max) {
+    const s = String(texto ?? "");
+    if (s.length <= max) return s;
+    const cortado = s.slice(0, max);
+    const ultimoEspaco = cortado.lastIndexOf(" ");
+    return (ultimoEspaco > max * 0.6 ? cortado.slice(0, ultimoEspaco) : cortado).trimEnd() + "…";
+  }
+
   function toast(msg, tipo = "info") {
     let el = document.getElementById("toast-container");
     if (!el) {
@@ -69,5 +81,5 @@ const Util = (() => {
 
   function confirmar(msg) { return window.confirm(msg); }
 
-  return { fmt, esc, toast, erro, abrirModal, fecharModal, cabecalhoModal, formToObj, paraNumero, confirmar };
+  return { fmt, esc, truncar, toast, erro, abrirModal, fecharModal, cabecalhoModal, formToObj, paraNumero, confirmar };
 })();

@@ -35,8 +35,8 @@ const TelaProjetos = (() => {
     const ehAtivo = ativo && ativo.id === p.id;
     return `<tr>
       <td><strong>${Util.esc(p.numero_projeto)}</strong> ${ehAtivo ? '<span class="badge info">ativo</span>' : ""}</td>
-      <td>${Util.esc(p.nome_projeto)}</td>
-      <td>${Util.esc(p.cliente || "-")}</td>
+      <td><span class="truncado" title="${Util.esc(p.nome_projeto)}">${Util.esc(p.nome_projeto)}</span></td>
+      <td><span class="truncado" title="${Util.esc(p.cliente || "")}">${Util.esc(p.cliente || "-")}</span></td>
       <td>${Util.esc(p.revisao || "-")}</td>
       <td>${p.data_criacao ? new Date(p.data_criacao).toLocaleDateString("pt-BR") : "-"}</td>
       <td class="acoes-col">
