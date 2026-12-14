@@ -18,6 +18,7 @@ real da Prysmian nem de edição específica da NBR 5410.
 | `tab_limite_ocupacao_bandeja.json` | 1 | Critério de disposição (regra 10b) |
 | `catalogo_infraestrutura_eletrica.json` | 47 | Catálogo Elecon 2018 (eletrodutos, perfilados, eletrocalhas, leitos) |
 | `catalogo_cabos.json` | 208 | Catálogo de cabos Prysmian — **valores de referência, não extraídos de datasheet real** (ver D4) |
+| `normas_biblioteca.json` | 16 | Biblioteca de normas/órgãos do capítulo DOCUMENTOS DE REFERÊNCIA do memorial SDAI — extraída do modelo preparado (`modelos/memorial_descritivo_SDAI_modelo.docx`), com 2 correções aplicadas só aqui (não no .docx): as duas entradas duplicadas do órgão IEC foram unificadas num grupo só, e a norma "60439.1 - Conjunto de Manobra e Controle de Baixa Tensão" (que estava, por erro, sob ABNT NBR) foi movida pra esse grupo IEC e renomeada "IEC 60439-1 - Conjunto de Manobra e Controle de Baixa Tensão" |
 
 Mesma observação do `seed_data.py` original continua válida: antes de usar em
 projeto real, os valores de `catalogo_cabos.json` devem ser substituídos pelos

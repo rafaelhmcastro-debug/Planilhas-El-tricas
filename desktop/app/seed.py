@@ -10,6 +10,7 @@ import json
 from sqlalchemy.orm import Session
 
 from . import database, models
+from .memorial_sdai import modelos as models_memorial_sdai
 
 SEED_DIR = database.pasta_recursos_empacotados() / "app" / "seed"
 
@@ -22,6 +23,7 @@ _TABELAS = [
     ("tab_limite_ocupacao_bandeja", models.TabLimiteOcupacaoBandeja),
     ("catalogo_infraestrutura_eletrica", models.CatalogoInfraestrutura),
     ("catalogo_cabos", models.CatalogoCabo),
+    ("normas_biblioteca", models_memorial_sdai.NormaBiblioteca),
 ]
 
 

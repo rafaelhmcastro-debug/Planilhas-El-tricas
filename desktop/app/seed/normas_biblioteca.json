@@ -1,0 +1,130 @@
+[
+  {
+    "orgao": "AISI American Iron and Steel Institute",
+    "codigo": null,
+    "ano": null,
+    "titulo": null,
+    "ordem": 0,
+    "ativo": true
+  },
+  {
+    "orgao": "ANSI American National Standards Institute",
+    "codigo": null,
+    "ano": null,
+    "titulo": null,
+    "ordem": 1,
+    "ativo": true
+  },
+  {
+    "orgao": "IEC - International Electro Technical Commission",
+    "codigo": "61140",
+    "ano": null,
+    "titulo": "Proteção Contrachoque Elétrico - Aspectos comuns às instalações e equipamentos",
+    "ordem": 2,
+    "ativo": true
+  },
+  {
+    "orgao": "IEC - International Electro Technical Commission",
+    "codigo": "IEC 60439-1",
+    "ano": null,
+    "titulo": "Conjunto de Manobra e Controle de Baixa Tensão",
+    "ordem": 3,
+    "ativo": true
+  },
+  {
+    "orgao": "IEEE Institute of Electrical and Electronics Engineers",
+    "codigo": null,
+    "ano": null,
+    "titulo": null,
+    "ordem": 4,
+    "ativo": true
+  },
+  {
+    "orgao": "ISA Instrument Society of America",
+    "codigo": null,
+    "ano": null,
+    "titulo": null,
+    "ordem": 5,
+    "ativo": true
+  },
+  {
+    "orgao": "ISO International Organization for Standardization",
+    "codigo": null,
+    "ano": null,
+    "titulo": null,
+    "ordem": 6,
+    "ativo": true
+  },
+  {
+    "orgao": "MTE Ministério do Trabalho e Emprego",
+    "codigo": null,
+    "ano": null,
+    "titulo": null,
+    "ordem": 7,
+    "ativo": true
+  },
+  {
+    "orgao": "NOSA National Occupational Safety Association",
+    "codigo": null,
+    "ano": null,
+    "titulo": null,
+    "ordem": 8,
+    "ativo": true
+  },
+  {
+    "orgao": "OSHA Occupational Safety and Health Administration",
+    "codigo": null,
+    "ano": null,
+    "titulo": null,
+    "ordem": 9,
+    "ativo": true
+  },
+  {
+    "orgao": "NR – Normas Regulamentadoras",
+    "codigo": null,
+    "ano": null,
+    "titulo": "NR-10 Segurança em Instalações e Serviços em Eletricidade",
+    "ordem": 10,
+    "ativo": true
+  },
+  {
+    "orgao": "ABNT NBR - Normas Brasileiras",
+    "codigo": "5410",
+    "ano": "2004",
+    "titulo": "Instalações Elétricas De Baixa Tensão",
+    "ordem": 11,
+    "ativo": true
+  },
+  {
+    "orgao": "ABNT NBR - Normas Brasileiras",
+    "codigo": "17240",
+    "ano": "2010",
+    "titulo": "Sistemas de detecção e alarme de incêndio",
+    "ordem": 12,
+    "ativo": true
+  },
+  {
+    "orgao": "NFPA – National Fire Protection Association",
+    "codigo": "NFPA 72",
+    "ano": null,
+    "titulo": "National Fire Alarm and Signaling Code",
+    "ordem": 13,
+    "ativo": true
+  },
+  {
+    "orgao": "FM Global – Data Sheets",
+    "codigo": "5-40",
+    "ano": null,
+    "titulo": "Fire Alarm Systems",
+    "ordem": 14,
+    "ativo": true
+  },
+  {
+    "orgao": "FM Global – Data Sheets",
+    "codigo": "5-48",
+    "ano": null,
+    "titulo": "Automatic Fire Detection",
+    "ordem": 15,
+    "ativo": true
+  }
+]

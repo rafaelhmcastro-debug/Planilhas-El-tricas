@@ -32,6 +32,7 @@ def info(db: Session = Depends(get_db)):
         "pasta_dados": str(pasta),
         "caminho_banco": str(database.caminho_banco(pasta)),
         "pasta_dados_padrao": str(database.pasta_dados_padrao()),
+        "libreoffice_disponivel": shutil.which("soffice") is not None,
     }
 
 

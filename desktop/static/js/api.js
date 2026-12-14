@@ -33,6 +33,28 @@ const Api = (() => {
   const del = (url) => req("DELETE", url);
   const postForm = (url, form) => req("POST", url, form, true);
 
+  // Dispara o download de um arquivo binário devolvido por um POST (`req`
+  // já lança com a mensagem de erro certa em caso de falha, e devolve o
+  // `Response` crú quando o conteúdo não é JSON) — usado pelos botões
+  // "Gerar memorial (.docx)"/"Gerar PDF" do Memorial SDAI, que não podem
+  // usar um `<a href>` simples porque o endpoint é POST.
+  async function baixarArquivo(url, nomePadrao) {
+    const resp = await post(url);
+    const blob = await resp.blob();
+    const cd = resp.headers.get("content-disposition") || "";
+    const m = /filename="?([^";]+)"?/i.exec(cd);
+    const nome = m ? m[1] : nomePadrao;
+    const blobUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = blobUrl;
+    a.download = nome;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+    return nome;
+  }
+
   return {
     // Projetos
     listarProjetos: () => get("/api/projetos"),
@@ -123,5 +145,28 @@ const Api = (() => {
     obterMemoriaRisco: (pid, aid) => get(`/api/projetos/${pid}/risco5419/analises/${aid}/memoria-calculo`),
     pendenciasExportacaoRisco: (pid, aid) => get(`/api/projetos/${pid}/risco5419/analises/${aid}/pendencias-exportacao`),
     urlExportarDocxRisco: (pid, aid) => `/api/projetos/${pid}/risco5419/analises/${aid}/exportar-docx`,
+
+    // Memorial Descritivo SDAI
+    listarMemoriaisSdai: (pid) => get(`/api/projetos/${pid}/memorial-sdai`),
+    criarMemorialSdai: (pid, m) => post(`/api/projetos/${pid}/memorial-sdai`, m),
+    obterMemorialSdai: (pid, id) => get(`/api/projetos/${pid}/memorial-sdai/${id}`),
+    atualizarMemorialSdai: (pid, id, m) => put(`/api/projetos/${pid}/memorial-sdai/${id}`, m),
+    removerMemorialSdai: (pid, id) => del(`/api/projetos/${pid}/memorial-sdai/${id}`),
+    substituirNormasSdai: (pid, id, normas) => put(`/api/projetos/${pid}/memorial-sdai/${id}/normas`, { normas }),
+    substituirDocumentosSdai: (pid, id, documentos) => put(`/api/projetos/${pid}/memorial-sdai/${id}/documentos`, { documentos }),
+    substituirSolucoesSdai: (pid, id, solucoes) => put(`/api/projetos/${pid}/memorial-sdai/${id}/solucoes`, { solucoes }),
+    criarRevisaoSdai: (pid, id, r) => post(`/api/projetos/${pid}/memorial-sdai/${id}/revisoes`, r),
+    listarRevisoesSdai: (pid, id) => get(`/api/projetos/${pid}/memorial-sdai/${id}/revisoes`),
+    previaMemorialSdai: (pid, id) => post(`/api/projetos/${pid}/memorial-sdai/${id}/previa`),
+    duplicarMemorialSdai: (pid, id, projetoIdDestino) => post(`/api/projetos/${pid}/memorial-sdai/${id}/duplicar`, { projeto_id_destino: projetoIdDestino }),
+    ocorrenciasSuspeitasSdai: (pid, id) => post(`/api/projetos/${pid}/memorial-sdai/${id}/memorial-ocorrencias-suspeitas`),
+    gerarDocxSdai: (pid, id, nomePadrao) => baixarArquivo(`/api/projetos/${pid}/memorial-sdai/${id}/memorial.docx`, nomePadrao || "memorial_sdai.docx"),
+    gerarPdfSdai: (pid, id, nomePadrao) => baixarArquivo(`/api/projetos/${pid}/memorial-sdai/${id}/memorial.pdf`, nomePadrao || "memorial_sdai.pdf"),
+
+    // Biblioteca global de normas (reaproveitada entre memoriais/projetos)
+    listarNormasBiblioteca: () => get("/api/normas-biblioteca"),
+    criarNormaBiblioteca: (n) => post("/api/normas-biblioteca", n),
+    atualizarNormaBiblioteca: (id, n) => put(`/api/normas-biblioteca/${id}`, n),
+    removerNormaBiblioteca: (id) => del(`/api/normas-biblioteca/${id}`),
   };
 })();
