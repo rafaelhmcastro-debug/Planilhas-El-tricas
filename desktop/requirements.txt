@@ -16,3 +16,6 @@ pywebview==6.2.1
 # Módulo de risco NBR 5419-2 (entra só depois da Fase 5, como já definido)
 python-docx==1.1.2
 matplotlib==3.8.4
+
+# Módulo de circuitos SDAI (diagrama trifilar DXF/PDF, a partir de sdai_diagrama)
+ezdxf==1.4.5

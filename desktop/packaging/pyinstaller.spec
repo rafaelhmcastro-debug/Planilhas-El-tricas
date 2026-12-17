@@ -9,9 +9,9 @@ Build (Windows, com o venv do projeto ativado, a partir de `desktop/`):
 
 Gera `dist/Calc 54/Calc 54.exe` + a pasta `_internal/` ao lado (dados
 empacotados: `static/`, `app/migrations/`, `app/seed/*.json`, `alembic.ini`,
-`app/risco5419/dados/*`, `app/risco5419/templates/*.docx` e
-`app/memorial_sdai/templates/*` — ver
-`app/database.pasta_recursos_empacotados()`, que lê `sys._MEIPASS` para
+`app/risco5419/dados/*`, `app/risco5419/templates/*.docx`,
+`app/memorial_sdai/templates/*` e `app/sdai_diagrama/carimbo_prevent.dxf` —
+ver `app/database.pasta_recursos_empacotados()`, que lê `sys._MEIPASS` para
 achar esses arquivos no executável empacotado).
 """
 from pathlib import Path
@@ -30,6 +30,7 @@ a = Analysis(
         (str(DESKTOP_DIR / "app" / "risco5419" / "dados"), "app/risco5419/dados"),
         (str(DESKTOP_DIR / "app" / "risco5419" / "templates"), "app/risco5419/templates"),
         (str(DESKTOP_DIR / "app" / "memorial_sdai" / "templates"), "app/memorial_sdai/templates"),
+        (str(DESKTOP_DIR / "app" / "sdai_diagrama" / "carimbo_prevent.dxf"), "app/sdai_diagrama"),
     ],
     hiddenimports=[
         # uvicorn escolhe implementação de loop/protocolo em tempo de

@@ -23,9 +23,10 @@ from .memorial_sdai import modelos as models_memorial_sdai  # noqa: F401
 from .risco5419 import modelos as models_risco5419  # noqa: F401
 from .risco5419 import ng
 from .risco5419.modelos import MunicipioNG
+from .sdai_circuitos import modelos as models_sdai_circuitos  # noqa: F401
 from .routers import (
     projetos, equipamentos, infraestrutura, cabos, paineis, catalogos, relatorios, sistema, risco5419,
-    memorial_sdai,
+    memorial_sdai, sdai_circuitos,
 )
 
 NG_MUNICIPIOS_CSV = database.pasta_recursos_empacotados() / "app" / "risco5419" / "dados" / "municipios_ng_anexo_f.csv"
@@ -89,6 +90,7 @@ def criar_app(pasta_dados=None, static_dir=None) -> FastAPI:
     app.include_router(sistema.router)
     app.include_router(risco5419.router)
     app.include_router(memorial_sdai.router)
+    app.include_router(sdai_circuitos.router)
 
     if static_dir:
         app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="static")

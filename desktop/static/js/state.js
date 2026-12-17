@@ -12,6 +12,7 @@ const State = (() => {
     { id: "relatorios", label: "Relatórios", exigeProjeto: true },
     { id: "risco5419", label: "Risco Atmosférico (NBR 5419-2)", exigeProjeto: true },
     { id: "memorial_sdai", label: "Memorial Descritivo SDAI", exigeProjeto: true },
+    { id: "sdai_circuitos", label: "Circuitos SDAI", exigeProjeto: true },
     { id: "config", label: "Configurações/Normas", exigeProjeto: false },
   ];
 

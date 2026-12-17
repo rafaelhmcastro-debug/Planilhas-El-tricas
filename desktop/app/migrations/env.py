@@ -15,6 +15,7 @@ from app import models  # noqa: E402
 from app.database import caminho_banco  # noqa: E402
 from app.risco5419 import modelos as models_risco5419  # noqa: E402,F401 — registra as tabelas do módulo de risco em Base.metadata
 from app.memorial_sdai import modelos as models_memorial_sdai  # noqa: E402,F401 — idem, módulo do memorial SDAI
+from app.sdai_circuitos import modelos as models_sdai_circuitos  # noqa: E402,F401 — idem, módulo de circuitos SDAI
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.

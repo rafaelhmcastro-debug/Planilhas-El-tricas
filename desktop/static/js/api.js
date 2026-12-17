@@ -168,5 +168,33 @@ const Api = (() => {
     criarNormaBiblioteca: (n) => post("/api/normas-biblioteca", n),
     atualizarNormaBiblioteca: (id, n) => put(`/api/normas-biblioteca/${id}`, n),
     removerNormaBiblioteca: (id) => del(`/api/normas-biblioteca/${id}`),
+
+    // Circuitos SDAI (laço SLC / circuitos NAC, cálculo e diagrama trifilar)
+    listarDiagramasSdaiCircuitos: (pid) => get(`/api/projetos/${pid}/sdai-circuitos`),
+    criarDiagramaSdaiCircuitos: (pid, d) => post(`/api/projetos/${pid}/sdai-circuitos`, d),
+    obterDiagramaSdaiCircuitos: (pid, id) => get(`/api/projetos/${pid}/sdai-circuitos/${id}`),
+    atualizarDiagramaSdaiCircuitos: (pid, id, d) => put(`/api/projetos/${pid}/sdai-circuitos/${id}`, d),
+    removerDiagramaSdaiCircuitos: (pid, id) => del(`/api/projetos/${pid}/sdai-circuitos/${id}`),
+    duplicarDiagramaSdaiCircuitos: (pid, id, projetoIdDestino) =>
+      post(`/api/projetos/${pid}/sdai-circuitos/${id}/duplicar`, { projeto_id_destino: projetoIdDestino }),
+    substituirRevisoesSdaiCircuitos: (pid, id, revisoes) => put(`/api/projetos/${pid}/sdai-circuitos/${id}/revisoes`, { revisoes }),
+    substituirAreasSdaiCircuitos: (pid, id, areas) => put(`/api/projetos/${pid}/sdai-circuitos/${id}/areas`, { areas }),
+    substituirLacosSdaiCircuitos: (pid, id, lacos) => put(`/api/projetos/${pid}/sdai-circuitos/${id}/lacos`, { lacos }),
+    substituirDispositivosSlcSdaiCircuitos: (pid, id, dispositivos) =>
+      put(`/api/projetos/${pid}/sdai-circuitos/${id}/dispositivos-slc`, { dispositivos }),
+    substituirCircuitosSdaiCircuitos: (pid, id, circuitos) => put(`/api/projetos/${pid}/sdai-circuitos/${id}/circuitos`, { circuitos }),
+    substituirAvisadoresSdaiCircuitos: (pid, id, circuitoId, avisadores) =>
+      put(`/api/projetos/${pid}/sdai-circuitos/${id}/circuitos/${circuitoId}/avisadores`, { avisadores }),
+    obterCausaEfeitoSdaiCircuitos: (pid, id) => get(`/api/projetos/${pid}/sdai-circuitos/${id}/causa-efeito`),
+    salvarCausaEfeitoSdaiCircuitos: (pid, id, dados) => put(`/api/projetos/${pid}/sdai-circuitos/${id}/causa-efeito`, dados),
+    calcularSlcSdaiCircuitos: (pid, id) => post(`/api/projetos/${pid}/sdai-circuitos/${id}/calcular-slc`),
+    calcularNacSdaiCircuitos: (pid, id) => post(`/api/projetos/${pid}/sdai-circuitos/${id}/calcular-nac`),
+    urlExportarPlanilhaSdaiCircuitos: (pid, id) => `/api/projetos/${pid}/sdai-circuitos/${id}/exportar-planilha.xlsx`,
+    importarPlanilhaSdaiCircuitos: (pid, id, form) => postForm(`/api/projetos/${pid}/sdai-circuitos/${id}/importar-planilha`, form),
+    previaDiagramaSdaiCircuitos: (pid, id) => post(`/api/projetos/${pid}/sdai-circuitos/${id}/previa-diagrama`),
+    gerarDiagramaDxfSdaiCircuitos: (pid, id, nomePadrao) =>
+      baixarArquivo(`/api/projetos/${pid}/sdai-circuitos/${id}/gerar-diagrama.dxf`, nomePadrao || "diagrama_sdai.dxf"),
+    gerarDiagramaPdfSdaiCircuitos: (pid, id, nomePadrao) =>
+      baixarArquivo(`/api/projetos/${pid}/sdai-circuitos/${id}/gerar-diagrama.pdf`, nomePadrao || "diagrama_sdai.pdf"),
   };
 })();

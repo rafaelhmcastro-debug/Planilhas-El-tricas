@@ -70,7 +70,7 @@ const App = (() => {
       const modulos = {
         projetos: TelaProjetos, equipamentos: TelaEquipamentos, infraestrutura: TelaInfraestrutura,
         cabos: TelaCabos, cargas: TelaCargas, relatorios: TelaRelatorios, config: TelaConfig,
-        risco5419: TelaRisco5419, memorial_sdai: TelaMemorialSdai,
+        risco5419: TelaRisco5419, memorial_sdai: TelaMemorialSdai, sdai_circuitos: TelaSdaiCircuitos,
       };
       await modulos[telaId].render(conteudo);
     } catch (e) {

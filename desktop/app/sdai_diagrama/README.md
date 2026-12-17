@@ -1,0 +1,46 @@
+# Calc 54 - Diagrama trifilar de SDAI
+
+Gera o conjunto de folhas A3 (DXF + PDF) do diagrama trifilar de SDAI a partir de uma planilha Excel:
+capa, índice, simbologia e notas, central (bornes, relés, chaves), laços SLC, circuitos NAC e 24 Vcc,
+lista de endereços e matriz de causa e efeito. O carimbo é o formato PREVENT PE-E-006 (A3) e o PDF sai
+pela tabela de plotagem do formato.
+
+## Instalação (uma vez)
+
+    pip install -r requirements.txt
+
+## Uso
+
+Janela: dê dois cliques em `Gerar diagrama SDAI.bat` (ou `python -m sdai_diagrama`).
+1. "Criar planilha modelo..." cria a planilha de entrada já preenchida com o exemplo.
+2. Preencha as abas Projeto, Revisoes, Areas, SLC, Circuitos, Avisadores e CausaEfeito.
+3. Escolha a pasta de saída e clique em "Gerar diagrama".
+
+Linha de comando:
+
+    python -m sdai_diagrama modelo entrada.xlsx          (modelo com exemplo; --vazio para em branco)
+    python -m sdai_diagrama gerar entrada.xlsx pasta_saida   (--sem-pdf para só o DXF)
+
+No Calc 54:
+
+    from sdai_diagrama import gerar_projeto
+    r = gerar_projeto("entrada.xlsx", "saida")   # r["dxf"], r["pdf"], r["erros"], r["avisos"], r["problemas"]
+
+## O que o programa confere antes de desenhar
+- tecnologia cadastrada; laço existente; endereços dentro da faixa e sem repetição; tags e sequências únicas;
+- limite de detectores e módulos por laço; áreas cadastradas;
+- circuito NAC ligado a uma saída livre da central ou a um módulo de controle (MC) do laço.
+
+Depois de desenhar, verifica em todas as folhas: texto sobreposto, linha cortando texto e conteúdo fora da área útil.
+
+## Paginação automática
+- Laço: dispositivos agrupados por área, na ordem do cabo, até 12 por faixa e 2 faixas por folha; continuação numerada.
+- NAC da central: até 11 avisadores por faixa; NAC de módulo de controle: até 6 ao lado do módulo e o resto em faixas seguintes.
+- Módulos de controle: 24 Vcc encadeado de um módulo para o próximo, com continuação numerada.
+- Lista de endereços: 34 linhas por folha. Matriz de causa e efeito: 20 entradas x 8 saídas por folha.
+
+## Limitações desta versão
+- Perfil de bornes disponível: NOTIFIER NFS-320 (1 laço, 4 NAC). NFS2-640, NFS2-3030, N16 e Simplex: a cadastrar
+  em `sdai_diagrama/catalogo.py` (PERFIS) a partir dos manuais.
+- Símbolos no estilo dos diagramas PREVENT; a troca pelos símbolos do Anexo A da ABNT NBR 17240 está pendente.
+- Não calcula corrente, queda de tensão ou bateria.
