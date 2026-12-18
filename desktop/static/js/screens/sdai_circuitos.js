@@ -9,6 +9,64 @@ const TelaSdaiCircuitos = (() => {
     ["ISO", "Módulo isolador de laço"],
   ];
 
+  // Catálogo de referência pra sugerir o campo Modelo (lista de dispositivos Notifier/Simplex
+  // do engenheiro, dez/2026) — só uma sugestão via <datalist>: o campo continua aceitando
+  // qualquer texto digitado. "situacao" só aparece no rótulo quando não é "Vigente" lisa, pra
+  // chamar atenção sem poluir a lista com repetição. Fora do catálogo: itens que não são o
+  // "Modelo" de uma linha do laço/NAC (central, caixa, fonte, bateria, placa de laço etc.).
+  const CATALOGO_MODELOS_SDAI = {
+    DF: [
+      { fab: "Notifier", modelo: "FSP-951-SELFT", situacao: "Vigente – confirmar no Brasil", obs: "autoteste; exige central INSPIRE N16 + app" },
+      { fab: "Notifier", modelo: "FSP-951", situacao: "Vigente – confirmar no Brasil", obs: "para centrais NFS-320 existentes" },
+      { fab: "Simplex", modelo: "4098-9714", situacao: "Vigente" },
+    ],
+    DT: [
+      { fab: "Notifier", modelo: "FST-951-SELFT", situacao: "Vigente – confirmar no Brasil", obs: "programável (fixa/termovel./alta temp.); autoteste com N16" },
+      { fab: "Notifier", modelo: "FST-951R", situacao: "Vigente – confirmar no Brasil", obs: "para centrais NFS-320 existentes" },
+      { fab: "Simplex", modelo: "4098-9733", situacao: "Vigente – confirmar no Brasil" },
+    ],
+    AM: [
+      { fab: "Notifier", modelo: "NBG-12LXP", situacao: "Vigente", obs: "endereçável, dupla ação, uso interno" },
+      { fab: "Notifier", modelo: "NBG-12LOB", situacao: "Vigente – confirmar no Brasil", obs: "convencional, uso externo — exige FMM-101 pra entrar no laço" },
+      { fab: "Notifier", modelo: "NBG-12LRA", situacao: "Vigente – confirmar no Brasil", obs: "convencional com função de aborto — exige módulo pra entrar no laço" },
+      { fab: "Simplex", modelo: "4099-9006PO", situacao: "Vigente", obs: "endereçável IDNet, uso interno" },
+    ],
+    MM: [
+      { fab: "Notifier", modelo: "FMM-1", situacao: "Vigente – confirmar no Brasil", obs: "monitor padrão, classe A/B" },
+      { fab: "Notifier", modelo: "FMM-101", situacao: "Vigente – confirmar no Brasil", obs: "mini monitor, só classe B, 1 contato" },
+      { fab: "Notifier", modelo: "FDM-1", situacao: "Vigente – confirmar no Brasil", obs: "monitor duplo (2 entradas, 2 endereços)" },
+      { fab: "Notifier", modelo: "FZM-1", situacao: "Vigente – confirmar no Brasil", obs: "zona convencional 2 fios" },
+      { fab: "Simplex", modelo: "4090-9001", situacao: "Vigente", obs: "monitor (IAM)" },
+      { fab: "Simplex", modelo: "4090-9101", situacao: "Vigente – confirmar no Brasil", obs: "zona convencional (ZAM)" },
+    ],
+    MC: [
+      { fab: "Notifier", modelo: "FCM-1", situacao: "Vigente – confirmar no Brasil", obs: "controle de NAC — exige fonte externa 24 Vcc" },
+      { fab: "Notifier", modelo: "FCM-1-REL", situacao: "Vigente – confirmar no Brasil", obs: "controle de liberação de agente extintor" },
+    ],
+    MR: [
+      { fab: "Notifier", modelo: "FRM-1", situacao: "Vigente – confirmar no Brasil", obs: "relé forma C, 1 contato" },
+      { fab: "Notifier", modelo: "FDRM-1", situacao: "Vigente – confirmar no Brasil", obs: "2 entradas + 2 relés forma C" },
+      { fab: "Simplex", modelo: "4090-9002", situacao: "Vigente", obs: "relé (IAM), forma C" },
+    ],
+    ISO: [
+      { fab: "Notifier", modelo: "ISO-X", situacao: "Vigente – confirmar no Brasil" },
+      { fab: "Simplex", modelo: "4090-9116", situacao: "Vigente" },
+    ],
+    AV: [
+      { fab: "Notifier", modelo: "P2RLED-P", situacao: "Vigente", obs: "sirene com strobe LED; substitui a P2RL-P (xenônio) — recalcular corrente/queda do NAC" },
+      { fab: "Notifier", modelo: "P2RK-R", situacao: "Descontinuado", obs: "uso externo — confirmar sucessora com o fabricante" },
+      { fab: "Simplex", modelo: "4906-9127", situacao: "Vigente", obs: "não endereçável; alternativa endereçável TrueAlert ES 49AV-WRF exige NAC IDNAC" },
+    ],
+  };
+
+  function datalistModelos(id, tipo) {
+    const itens = CATALOGO_MODELOS_SDAI[tipo] || [];
+    return `<datalist id="${id}">${itens.map((it) => {
+      const rotulo = [it.fab, it.situacao && it.situacao !== "Vigente" ? it.situacao : null, it.obs].filter(Boolean).join(" — ");
+      return `<option value="${Util.esc(it.modelo)}" label="${Util.esc(rotulo)}">`;
+    }).join("")}</datalist>`;
+  }
+
   const ABAS = [
     { id: "dados", label: "Dados do projeto" },
     { id: "areas", label: "Áreas" },
@@ -626,8 +684,10 @@ const TelaSdaiCircuitos = (() => {
         }
       });
 
+      const tiposPresentes = [...new Set(doLaco.map((d) => d.tipo))];
       dispEl.innerHTML = !lacoAtivo ? "" : `
         <div id="erros-laco-slc">${errosLaco.length ? `<div class="alerta-box">${errosLaco.map((e) => Util.esc(e)).join("<br>")}</div>` : ""}</div>
+        ${tiposPresentes.map((t) => datalistModelos(`dl-modelo-slc-${t}`, t)).join("")}
         <div class="wrap-table compacta"><table class="grid">
           <thead><tr>
             <th title="Arraste para reordenar"></th>
@@ -652,7 +712,7 @@ const TelaSdaiCircuitos = (() => {
               <td class="celula-calculada cel-endereco">${Util.esc(c.endereco)}</td>
               <td class="celula-calculada cel-tag">${Util.esc(c.tag)}</td>
               <td><select data-d="area_codigo" data-i="${gi}">${opcoesArea(diagrama, d.area_codigo)}</select></td>
-              <td><input data-d="modelo" data-i="${gi}" value="${Util.esc(d.modelo)}" style="width:110px"></td>
+              <td><input data-d="modelo" data-i="${gi}" value="${Util.esc(d.modelo)}" style="width:110px" list="dl-modelo-slc-${d.tipo}" placeholder="Digite ou escolha"></td>
               ${mostraRamal ? `<td><input data-d="ramal" data-i="${gi}" value="${Util.esc(d.ramal || "principal")}" style="width:80px"></td>` : ""}
               <td><input data-d="distancia_anterior_m" data-i="${gi}" type="text" inputmode="decimal" value="${d.distancia_anterior_m}" style="width:70px"></td>
               <td class="acoes-col">
@@ -865,6 +925,7 @@ const TelaSdaiCircuitos = (() => {
           <button type="button" class="btn" id="btn-salvar-circuitos">Salvar circuitos</button>
         </div>
         <div id="resultado-nac" style="margin-top:18px"></div>
+        ${datalistModelos("dl-modelo-av", "AV")}
       `;
       el.querySelector("#btn-add-circuito").addEventListener("click", () => {
         circuitos.push({ nome_circuito: `NAC${circuitos.length + 1}`, origem: "", origem_dispositivo_id: null, area_codigo: "", elr: "",
@@ -917,7 +978,7 @@ const TelaSdaiCircuitos = (() => {
                 <td><input data-a="sequencia" data-chave="${chave}" data-j="${j}" type="text" inputmode="numeric" value="${a.sequencia}" style="width:46px"></td>
                 <td class="celula-calculada">${Util.esc(formatarTagAvisador(c.nome_circuito, a.sequencia))}</td>
                 <td><select data-a="area_codigo" data-chave="${chave}" data-j="${j}">${opcoesArea(diagrama, a.area_codigo)}</select></td>
-                <td><input data-a="modelo" data-chave="${chave}" data-j="${j}" value="${Util.esc(a.modelo)}" style="width:90px"></td>
+                <td><input data-a="modelo" data-chave="${chave}" data-j="${j}" value="${Util.esc(a.modelo)}" style="width:90px" list="dl-modelo-av" placeholder="Digite ou escolha"></td>
                 <td><input data-a="distancia_anterior_m" data-chave="${chave}" data-j="${j}" type="text" inputmode="decimal" value="${a.distancia_anterior_m}" style="width:70px"></td>
                 <td><input data-a="corrente_alarme_a" data-chave="${chave}" data-j="${j}" type="text" inputmode="decimal" value="${a.corrente_alarme_a}" style="width:70px"></td>
                 <td><input data-a="tensao_minima_dispositivo_v" data-chave="${chave}" data-j="${j}" type="text" inputmode="decimal" value="${a.tensao_minima_dispositivo_v}" style="width:60px"></td>

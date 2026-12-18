@@ -124,8 +124,15 @@ def validar(d):
     if len(tag_painel) > 12:
         erros.append(f"Tag do painel '{tag_painel}': máximo 12 caracteres.")
 
-    for cod in {x["area"] for x in d["slc"] + d["circuitos"] + d["avisadores"]} - set(d["areas"]):
-        erros.append(f"Área '{cod}' usada mas não cadastrada na aba Areas.")
+    areas_cadastradas = set(d["areas"])
+    for grupo, prefixo in ((d["slc"], "SLC"), (d["circuitos"], "Circuitos"), (d["avisadores"], "Avisadores")):
+        for x in grupo:
+            if x["area"] in areas_cadastradas:
+                continue
+            if x["area"]:
+                erros.append(f"{prefixo} linha {x['linha']}: área '{x['area']}' usada mas não cadastrada na aba Areas.")
+            else:
+                erros.append(f"{prefixo} linha {x['linha']}: sem área selecionada.")
 
     vistos_seq = set()
     for x in d["slc"]:
