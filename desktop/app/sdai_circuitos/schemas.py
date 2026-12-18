@@ -1,11 +1,12 @@
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 # --------------------------------------------------------------------------- Diagrama
 class SdaiDiagramaIn(BaseModel):
     tecnologia: str = "NFS-320"
+    tag_painel: str = "CAI-01"
     cliente: str = ""
     obra_1: str = ""
     obra_2: str = ""
@@ -65,6 +66,7 @@ class SubstituirListaAreas(BaseModel):
 # --------------------------------------------------------------------------- Laço (config elétrica)
 class SdaiLacoConfigIn(BaseModel):
     laco: int = 1
+    tag_painel: Optional[str] = None  # None = usa o tag_painel do diagrama (override futuro p/ múltiplas centrais)
     classe: str = "B"
     secao_mm2: float = 1.5
     distancia_retorno_m: Optional[float] = None
@@ -85,10 +87,12 @@ class SubstituirListaLacos(BaseModel):
 
 # --------------------------------------------------------------------------- Dispositivo SLC
 class SdaiSlcDispositivoIn(BaseModel):
+    id_interno: Optional[str] = None  # None = dispositivo novo (backend atribui); existente = preservar identidade
     laco: int = 1
     sequencia: int = 0
     tipo: str
-    numero_endereco: Optional[int] = None
+    numero_endereco: Optional[int] = None  # só usado quando endereco_fixado=True; senão é recalculado (ver router)
+    endereco_fixado: bool = False
     tag: str = ""
     area_codigo: str = ""
     modelo: str = ""
@@ -132,7 +136,8 @@ class SubstituirListaAvisadores(BaseModel):
 # --------------------------------------------------------------------------- Circuito NAC
 class SdaiCircuitoIn(BaseModel):
     nome_circuito: str
-    origem: str = ""
+    origem: str = ""  # "NAC1".."NAC4" OU, quando origem_dispositivo_id é informado, só um cache (o router recalcula)
+    origem_dispositivo_id: Optional[str] = None  # id_interno do módulo de controle (MC) de origem, quando NAC de módulo
     area_codigo: str = ""
     elr: str = ""
     classe: str = "B"
@@ -172,10 +177,28 @@ class SdaiDiagramaOut(SdaiDiagramaIn):
 
 
 # --------------------------------------------------------------------------- Causa e efeito
+class EntradaCausaEfeito(BaseModel):
+    """Uma linha (entrada) da matriz. `dispositivo_id` é o `id_interno` de um SdaiSlcDispositivo
+    quando a entrada referencia um dispositivo do laço (a tela mostra a tag ATUAL, resolvida a
+    partir deste id — nunca guardar a tag aqui, que muda quando o endereço é recalculado);
+    `rotulo_livre` é o texto da entrada (complementa a tag do dispositivo, ou é a entrada inteira
+    quando não há dispositivo associado, ex. "Botoeira de alarme manual")."""
+    dispositivo_id: Optional[str] = None
+    rotulo_livre: str = ""
+
+
 class CausaEfeitoDados(BaseModel):
-    entradas: list[str] = Field(default_factory=list)
+    entradas: list[EntradaCausaEfeito] = Field(default_factory=list)
     saidas: list[str] = Field(default_factory=list)
     marcas: dict[str, bool] = Field(default_factory=dict)   # chave "i,j" (índice da entrada, índice da saída)
+
+    @field_validator("entradas", mode="before")
+    @classmethod
+    def _aceitar_entradas_antigas_em_texto(cls, v):
+        """Compatibilidade com dados gravados antes desta mudança (`entradas` era list[str])."""
+        if not isinstance(v, list):
+            return v
+        return [{"dispositivo_id": None, "rotulo_livre": item} if isinstance(item, str) else item for item in v]
 
 
 # --------------------------------------------------------------------------- Importação/exportação de planilha

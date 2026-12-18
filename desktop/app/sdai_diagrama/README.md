@@ -26,9 +26,17 @@ No Calc 54:
     from sdai_diagrama import gerar_projeto
     r = gerar_projeto("entrada.xlsx", "saida")   # r["dxf"], r["pdf"], r["erros"], r["avisos"], r["problemas"]
 
+## Endereço e tag automáticos
+Endereço e tag de cada dispositivo do laço SLC são calculados pela posição física no cabo (coluna Sequência),
+não pelo que estiver digitado nas colunas Endereço/Tag da planilha (que viram só um aviso quando diferem).
+Detectores (DF, DT) e módulos (AM, MM, MC, MR) contam em faixas independentes; ISO não consome número.
+Tag: `L{laço}{TIPO}{endereço}` (ex. `L1DT059`); avisador: `{circuito}AVnn` (ex. `NAC1AV01`). Para ampliar um
+sistema já instalado sem renumerar o que já existe, marque "Endereço fixado?" e digite o número a manter; as
+demais linhas pulam esse número ao contar.
+
 ## O que o programa confere antes de desenhar
-- tecnologia cadastrada; laço existente; endereços dentro da faixa e sem repetição; tags e sequências únicas;
-- limite de detectores e módulos por laço; áreas cadastradas;
+- tecnologia cadastrada; tag do painel válida; laço existente; limite de detectores e módulos por laço;
+- sequência única por dispositivo no laço; áreas cadastradas;
 - circuito NAC ligado a uma saída livre da central ou a um módulo de controle (MC) do laço.
 
 Depois de desenhar, verifica em todas as folhas: texto sobreposto, linha cortando texto e conteúdo fora da área útil.

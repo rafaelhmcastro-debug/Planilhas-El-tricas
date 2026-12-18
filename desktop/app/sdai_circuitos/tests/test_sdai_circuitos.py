@@ -98,11 +98,11 @@ class TestCircuitosSdai(unittest.TestCase):
         self.assertEqual(len(avisadores), 2)
 
         ce = c.put(f"/api/projetos/{pid}/sdai-circuitos/{did}/causa-efeito", json={
-            "entradas": ["DF-01"], "saidas": ["NAC1"], "marcas": {"0,0": True},
+            "entradas": [{"rotulo_livre": "DF-01"}], "saidas": ["NAC1"], "marcas": {"0,0": True},
         }).json()
         self.assertTrue(ce["marcas"]["0,0"])
         ce_lido = c.get(f"/api/projetos/{pid}/sdai-circuitos/{did}/causa-efeito").json()
-        self.assertEqual(ce_lido["entradas"], ["DF-01"])
+        self.assertEqual(ce_lido["entradas"], [{"dispositivo_id": None, "rotulo_livre": "DF-01"}])
 
         # Remover um circuito via substituição em lote deve apagar seus avisadores também
         # (cascade via ORM, não bulk delete direto — ver nota no router): confere direto no
@@ -125,6 +125,122 @@ class TestCircuitosSdai(unittest.TestCase):
         resp = c.delete(f"/api/projetos/{pid}/sdai-circuitos/{did}")
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(c.get(f"/api/projetos/{pid}/sdai-circuitos/{did}").status_code, 404)
+
+    # ---------------------------------------------------------------- Endereço/tag automáticos
+    # e identidade estável do dispositivo (id_interno) — ver catalogo.atribuir_enderecos_e_tags.
+
+    def test_dispositivos_slc_endereco_e_tag_automaticos_via_api(self):
+        c = self.client
+        pid = self._criar_projeto()["id"]
+        did = self._criar_diagrama(pid)["id"]
+        dispositivos = c.put(f"/api/projetos/{pid}/sdai-circuitos/{did}/dispositivos-slc", json={
+            "dispositivos": [
+                {"laco": 1, "sequencia": 1, "tipo": "DF"}, {"laco": 1, "sequencia": 2, "tipo": "AM"},
+                {"laco": 1, "sequencia": 3, "tipo": "MM"}, {"laco": 1, "sequencia": 4, "tipo": "MC"},
+                {"laco": 1, "sequencia": 5, "tipo": "MR"}, {"laco": 1, "sequencia": 6, "tipo": "DF"},
+            ],
+        }).json()
+        tags = [d["tag"] for d in sorted(dispositivos, key=lambda d: d["sequencia"])]
+        # Exemplo exato do pedido: DF(seq1)=D001, AM(2)=M001, MM(3)=M002, MC(4)=M003, MR(5)=M004, DF(6)=D002.
+        self.assertEqual(tags, ["L1DF001", "L1AM001", "L1MM002", "L1MC003", "L1MR004", "L1DF002"])
+        self.assertTrue(all(d["id_interno"] for d in dispositivos), "todo dispositivo salvo precisa de id_interno")
+        self.assertEqual(len({d["id_interno"] for d in dispositivos}), len(dispositivos), "id_interno repetido")
+
+    def test_endereco_fixado_via_api_mantem_numero_e_as_demais_pulam(self):
+        c = self.client
+        pid = self._criar_projeto()["id"]
+        did = self._criar_diagrama(pid)["id"]
+        dispositivos = c.put(f"/api/projetos/{pid}/sdai-circuitos/{did}/dispositivos-slc", json={
+            "dispositivos": [
+                {"laco": 1, "sequencia": 1, "tipo": "DF"}, {"laco": 1, "sequencia": 2, "tipo": "DF"},
+                {"laco": 1, "sequencia": 3, "tipo": "DF", "numero_endereco": 2, "endereco_fixado": True},
+                {"laco": 1, "sequencia": 4, "tipo": "DF"},
+            ],
+        }).json()
+        por_seq = {d["sequencia"]: d for d in dispositivos}
+        self.assertEqual([por_seq[s]["numero_endereco"] for s in (1, 2, 3, 4)], [1, 3, 2, 4])
+        self.assertTrue(por_seq[3]["endereco_fixado"])
+        self.assertEqual(por_seq[3]["tag"], "L1DF002")
+
+    def test_circuito_nac_de_modulo_segue_o_dispositivo_mesmo_apos_a_tag_mudar(self):
+        c = self.client
+        pid = self._criar_projeto()["id"]
+        did = self._criar_diagrama(pid)["id"]
+        dispositivos = c.put(f"/api/projetos/{pid}/sdai-circuitos/{did}/dispositivos-slc", json={
+            "dispositivos": [{"laco": 1, "sequencia": 1, "tipo": "DF"}, {"laco": 1, "sequencia": 2, "tipo": "MC"}],
+        }).json()
+        det = next(d for d in dispositivos if d["tipo"] == "DF")
+        mc = next(d for d in dispositivos if d["tipo"] == "MC")
+        self.assertEqual(mc["tag"], "L1MC001")
+
+        circuitos = c.put(f"/api/projetos/{pid}/sdai-circuitos/{did}/circuitos", json={
+            "circuitos": [{"nome_circuito": "NAC-R", "origem_dispositivo_id": mc["id_interno"], "area_codigo": "A"}],
+        }).json()
+        self.assertEqual(circuitos[0]["origem"], "L1MC001")
+        self.assertEqual(circuitos[0]["origem_dispositivo_id"], mc["id_interno"])
+
+        # insere um acionador ANTES do MC no mesmo laço: o MC passa a ser o 2º módulo (tag muda de
+        # L1MC001 pra L1MC002), mas continua sendo o MESMO dispositivo (reenvia o id_interno dele).
+        dispositivos2 = c.put(f"/api/projetos/{pid}/sdai-circuitos/{did}/dispositivos-slc", json={
+            "dispositivos": [
+                {"id_interno": det["id_interno"], "laco": 1, "sequencia": 1, "tipo": "DF"},
+                {"laco": 1, "sequencia": 2, "tipo": "AM"},
+                {"id_interno": mc["id_interno"], "laco": 1, "sequencia": 3, "tipo": "MC"},
+            ],
+        }).json()
+        mc2 = next(d for d in dispositivos2 if d["id_interno"] == mc["id_interno"])
+        self.assertEqual(mc2["tag"], "L1MC002")
+
+        diagrama = c.get(f"/api/projetos/{pid}/sdai-circuitos/{did}").json()
+        nacr = next(cc for cc in diagrama["circuitos"] if cc["nome_circuito"] == "NAC-R")
+        self.assertEqual(nacr["origem_dispositivo_id"], mc["id_interno"])
+        self.assertEqual(nacr["origem"], "L1MC002", "origem do NAC-R devia acompanhar a tag nova do MC")
+
+    def test_remover_dispositivo_solta_a_referencia_do_circuito(self):
+        c = self.client
+        pid = self._criar_projeto()["id"]
+        did = self._criar_diagrama(pid)["id"]
+        dispositivos = c.put(f"/api/projetos/{pid}/sdai-circuitos/{did}/dispositivos-slc", json={
+            "dispositivos": [{"laco": 1, "sequencia": 1, "tipo": "MC"}],
+        }).json()
+        mc = dispositivos[0]
+        c.put(f"/api/projetos/{pid}/sdai-circuitos/{did}/circuitos", json={
+            "circuitos": [{"nome_circuito": "NAC-R", "origem_dispositivo_id": mc["id_interno"]}],
+        })
+        c.put(f"/api/projetos/{pid}/sdai-circuitos/{did}/dispositivos-slc", json={"dispositivos": []})
+        diagrama = c.get(f"/api/projetos/{pid}/sdai-circuitos/{did}").json()
+        self.assertIsNone(diagrama["circuitos"][0]["origem_dispositivo_id"])
+
+    def test_causa_efeito_entrada_por_dispositivo_id_round_trip(self):
+        c = self.client
+        pid = self._criar_projeto()["id"]
+        did = self._criar_diagrama(pid)["id"]
+        dispositivos = c.put(f"/api/projetos/{pid}/sdai-circuitos/{did}/dispositivos-slc", json={
+            "dispositivos": [{"laco": 1, "sequencia": 1, "tipo": "DF"}],
+        }).json()
+        det_id = dispositivos[0]["id_interno"]
+        c.put(f"/api/projetos/{pid}/sdai-circuitos/{did}/causa-efeito", json={
+            "entradas": [{"dispositivo_id": det_id, "rotulo_livre": "alarme"}, {"rotulo_livre": "Botoeira manual"}],
+            "saidas": ["NAC1"], "marcas": {"0,0": True},
+        })
+        ce_lido = c.get(f"/api/projetos/{pid}/sdai-circuitos/{did}/causa-efeito").json()
+        self.assertEqual(ce_lido["entradas"][0], {"dispositivo_id": det_id, "rotulo_livre": "alarme"})
+        self.assertEqual(ce_lido["entradas"][1], {"dispositivo_id": None, "rotulo_livre": "Botoeira manual"})
+
+    def test_importar_planilha_resolve_origem_de_modulo_por_id_interno(self):
+        c = self.client
+        pid = self._criar_projeto()["id"]
+        did = self._criar_diagrama(pid)["id"]
+        with open(EXEMPLO_XLSX, "rb") as f:
+            c.post(f"/api/projetos/{pid}/sdai-circuitos/{did}/importar-planilha",
+                   files={"arquivo": ("entrada_exemplo.xlsx", f,
+                                       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")})
+        diagrama = c.get(f"/api/projetos/{pid}/sdai-circuitos/{did}").json()
+        mc = next(d for d in diagrama["dispositivos_slc"] if d["tipo"] == "MC")
+        self.assertTrue(mc["tag"].startswith("L1MC"), mc["tag"])
+        nacr = next(cc for cc in diagrama["circuitos"] if cc["nome_circuito"] == "NAC-R")
+        self.assertEqual(nacr["origem_dispositivo_id"], mc["id_interno"])
+        self.assertEqual(nacr["origem"], mc["tag"])
 
     # ---------------------------------------------------------------- Cálculos
 
@@ -150,7 +266,8 @@ class TestCircuitosSdai(unittest.TestCase):
         self.assertAlmostEqual(r["queda_total_v"], 0.726, places=3)
         self.assertAlmostEqual(r["queda_total_pct"], 0.726 / 24 * 100, places=3)
         self.assertTrue(r["atende_queda_memorial"])
-        self.assertEqual(r["dispositivo_tensao_critica"], "AV3")
+        # a tag enviada ("AV3") é só informativa - a tag real é calculada (ver atribuir_tags_avisadores).
+        self.assertEqual(r["dispositivo_tensao_critica"], "NAC1AV03")
         self.assertTrue(len(resultados[0]["memoria"]) >= 1)
 
     def test_calcular_slc_bate_com_o_core(self):

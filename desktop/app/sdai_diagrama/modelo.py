@@ -81,12 +81,13 @@ def criar_modelo(caminho, exemplo=True):
 
     ws = wb.create_sheet("SLC")
     _cabecalho(ws, ["Laço", "Sequência no cabo", "Tipo", "Endereço (nº)", "Tag", "Área", "Modelo (opcional)",
-                    "Equip. de campo - código", "Equip. de campo - descrição"], [7, 11, 7, 11, 11, 8, 22, 14, 26])
+                    "Equip. de campo - código", "Equip. de campo - descrição", "Endereço fixado? (SIM/vazio)"],
+               [7, 11, 7, 11, 11, 8, 22, 14, 26, 11])
     dv = DataValidation(type="list", formula1='"' + ",".join(t for t in TIPOS if t != "AV") + '"')
     ws.add_data_validation(dv)
     dv.add("C2:C2000")
     for i, (tipo, n, tag, area, cc, cd) in enumerate(EXEMPLO_SLC if exemplo else [], 1):
-        ws.append([1, i, tipo, n, tag, area, "", cc, cd])
+        ws.append([1, i, tipo, n, tag, area, "", cc, cd, ""])
 
     ws = wb.create_sheet("Circuitos")
     _cabecalho(ws, ["Circuito", "Origem (NAC1..NAC4 da central ou tag do MC)", "Área", "ELR (vazio = padrão)"],
@@ -110,13 +111,18 @@ def criar_modelo(caminho, exemplo=True):
     for linha in [
         "COMO PREENCHER",
         "Projeto: preencha a coluna Valor. Tecnologia disponível: " + ", ".join(PERFIS) + ".",
+        "      Tag do painel: identifica a central no desenho (ex. CAI-01); sem espaços, até 12 caracteres.",
         "Revisoes: uma linha por revisão (máx. 5 no carimbo).",
         "Areas: código curto (A, B, SE01...) e as duas linhas do rótulo da área no desenho.",
         "SLC: um dispositivo por linha, na ordem física do cabo (coluna Sequência). Tipos: DF, DT, AM, MM, MC, MR, ISO.",
-        "      Endereço: só o número (1 a 159). O programa monta 1D001 / 1M011 e as chaves DEZ/UNI. ISO não tem endereço.",
+        "      Endereço e Tag são calculados automaticamente pela posição no laço (detectores e módulos em faixas",
+        "      separadas; ISO não consome endereço) - o que estiver digitado aqui é só informativo e é substituído,",
+        "      com aviso. Para manter o número de um dispositivo já instalado (ampliação de sistema existente),",
+        "      digite o Endereço (nº) e marque 'SIM' em Endereço fixado; os demais pulam esse número ao contar.",
         "      Módulos MM/MR: informe o equipamento de campo (código curto e descrição).",
         "Circuitos: NAC da central (Origem = NAC1..NAC4) ou NAC de módulo de controle (Origem = tag do MC, ex. MC-17).",
-        "Avisadores: um por linha, com o circuito e a sequência no cabo.",
+        "Avisadores: um por linha, com o circuito e a sequência no cabo. Tag calculada automaticamente"
+        " ({circuito}AVnn); a digitada aqui é só informativa.",
         "CausaEfeito: linha 1 = saídas; demais linhas = entradas, com X nas saídas acionadas.",
     ]:
         ws.append([linha])

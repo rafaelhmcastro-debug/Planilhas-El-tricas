@@ -215,6 +215,23 @@ table.grid tr.total td { background: var(--crepusculo); color: var(--papel); fon
 .kpi .valor { font-family: var(--fonte-titulo); font-weight: 700; font-size: 22px; color: var(--tinta); font-variant-numeric: tabular-nums; }
 .kpi .rotulo { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--cinza); }
 
+/* Endereço/Tag automáticos (Laços SLC): célula calculada, somente leitura — nunca editável
+   diretamente, só reflete o que o algoritmo de endereçamento calculou (ver sdai_circuitos.js). */
+.celula-calculada { background: var(--areia); color: #555; font-variant-numeric: tabular-nums; }
+.campo-invalido { border-color: var(--vermelho) !important; background: #FBE4E2 !important; }
+.arrastar-handle { cursor: grab; color: var(--cinza); text-align: center; width: 20px; user-select: none; }
+tr.linha-aviso-area td { background: #FDF1D6; color: #6E4D00; font-size: 12px; padding: 3px 8px; border-bottom: 1px solid var(--borda); }
+
+.ajuda-icone {
+  display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px;
+  border-radius: 50%; background: var(--cinza); color: #fff; font-size: 10.5px; font-weight: 700;
+  border: none; cursor: pointer; margin-left: 4px; vertical-align: middle; padding: 0; line-height: 1;
+}
+.ajuda-popover {
+  position: absolute; z-index: 60; background: #fff; border: 1px solid var(--borda); box-shadow: var(--sombra);
+  padding: 10px 12px; font-size: 12.5px; max-width: 260px; border-radius: var(--raio); color: var(--tinta);
+}
+
 .acoes-col { white-space: nowrap; }
 .acoes-col button.link {
   background: none; border: none; color: var(--brasa-escura); cursor: pointer; text-decoration: underline; font-size: 12.5px; padding: 0 3px; font-family: inherit;

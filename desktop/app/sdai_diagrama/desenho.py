@@ -135,7 +135,9 @@ def d_isolador(sp, x, yc, tag):
 
 
 def d_avisador(sp, x, yc, tag, modelo="P2RL"):
-    pos = d_caixa(sp, x, yc, tag, modelo, "+", "-", w=11, h=10)
+    # w=14 (igual aos módulos): a tag cresceu de "AV-01" para "{circuito}AVnn" (ex. "NAC-RAV01"),
+    # w=11 não comportava o texto sem a linha do contorno cortá-lo (verifica.verificar).
+    pos = d_caixa(sp, x, yc, tag, modelo, "+", "-", w=14, h=10)
     PL(sp, [(x + 2.6, yc + 4.2), (x + 4.6, yc + 4.2), (x + 3.6, yc + 2.4)], "DIA_1", True)
     return pos
 

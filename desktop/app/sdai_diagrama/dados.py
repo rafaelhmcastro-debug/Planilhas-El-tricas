@@ -2,10 +2,12 @@
 import datetime
 import openpyxl
 
-from .catalogo import TIPOS, PERFIS, PERFIS_PENDENTES, ELR_MODULO, endereco
+from .catalogo import (TIPOS, PERFIS, PERFIS_PENDENTES, ELR_MODULO, endereco,
+                       atribuir_enderecos_e_tags, atribuir_tags_avisadores)
 
 CAMPOS_PROJETO = [
     ("tecnologia", "Tecnologia / central", "NFS-320"),
+    ("tag_painel", "Tag do painel / central", "CAI-01"),
     ("cliente", "Cliente", "CLIENTE"),
     ("obra_1", "Obra - linha 1", ""),
     ("obra_2", "Obra - linha 2 (endereço)", ""),
@@ -74,7 +76,8 @@ def ler_planilha(caminho):
         row = list(row) + [None] * 9
         slc.append({"linha": i, "laco": int(row[0] or 1), "seq": int(row[1] or 0), "tipo": _txt(row[2]).upper(),
                     "num": row[3], "tag": _txt(row[4]), "area": _txt(row[5]), "modelo": _txt(row[6]),
-                    "campo_cod": _txt(row[7]), "campo_desc": _txt(row[8])})
+                    "campo_cod": _txt(row[7]), "campo_desc": _txt(row[8]),
+                    "endereco_fixado": _txt(row[9]).upper() in ("X", "SIM", "1")})
 
     circuitos = []
     for i, row in enumerate(_linhas(wb["Circuitos"]), 2):
@@ -115,11 +118,16 @@ def validar(d):
         return erros, avisos
     pf = PERFIS[tec]
 
+    tag_painel = d["projeto"].get("tag_painel", "") or ""
+    if " " in tag_painel:
+        erros.append(f"Tag do painel '{tag_painel}': não pode ter espaços.")
+    if len(tag_painel) > 12:
+        erros.append(f"Tag do painel '{tag_painel}': máximo 12 caracteres.")
+
     for cod in {x["area"] for x in d["slc"] + d["circuitos"] + d["avisadores"]} - set(d["areas"]):
         erros.append(f"Área '{cod}' usada mas não cadastrada na aba Areas.")
 
-    vistos_end, vistos_seq, tags = {}, set(), {}
-    cont = {}
+    vistos_seq = set()
     for x in d["slc"]:
         ref = f"SLC linha {x['linha']}"
         if x["tipo"] not in TIPOS or x["tipo"] == "AV":
@@ -130,37 +138,46 @@ def validar(d):
         if (x["laco"], x["seq"]) in vistos_seq:
             erros.append(f"{ref}: sequência {x['seq']} repetida no laço {x['laco']}.")
         vistos_seq.add((x["laco"], x["seq"]))
-        if not x["tag"]:
-            erros.append(f"{ref}: tag em branco.")
-        elif x["tag"] in tags:
-            erros.append(f"{ref}: tag {x['tag']} repetida (linha {tags[x['tag']]}).")
-        tags[x["tag"]] = x["linha"]
-        if x["tipo"] == "ISO":
-            x["end"] = "-"
-        else:
-            try:
-                n = int(x["num"])
-            except (TypeError, ValueError):
-                erros.append(f"{ref}: endereço em branco ou inválido para {x['tag']}.")
-                x["end"] = "-"
-                continue
-            det = TIPOS[x["tipo"]][2]
-            lim = pf["det_por_laco"] if det else pf["mod_por_laco"]
-            if not 1 <= n <= lim:
-                erros.append(f"{ref}: endereço {n} fora da faixa 1 a {lim}.")
-            x["end"] = endereco(pf, x["laco"], x["tipo"], n)
-            if x["end"] in vistos_end:
-                erros.append(f"{ref}: endereço {x['end']} repetido (linha {vistos_end[x['end']]}).")
-            vistos_end[x["end"]] = x["linha"]
-            k = (x["laco"], det)
-            cont[k] = cont.get(k, 0) + 1
         if x["campo_cod"] and x["tipo"] not in ("MM", "MR", "MC"):
             avisos.append(f"{ref}: equipamento de campo ignorado em {x['tipo']} ({x['tag']}).")
             x["campo_cod"] = ""
-    for (laco, det), n in cont.items():
-        lim = pf["det_por_laco"] if det else pf["mod_por_laco"]
-        if n > lim:
-            erros.append(f"Laço {laco}: {n} {'detectores' if det else 'módulos'} (limite {lim}).")
+
+    # endereço e tag automáticos: calculados pela posição (Sequência) dentro de cada laço.
+    # O que vier digitado nas colunas Endereço/Tag é só informativo, exceto em linha com
+    # "Endereço fixado?" marcado (ampliação de sistema existente - catalogo.atribuir_enderecos_e_tags).
+    validos = sorted((x for x in d["slc"] if x["tipo"] in TIPOS and x["tipo"] != "AV"),
+                      key=lambda x: (x["laco"], x["seq"]))
+    entrada = []
+    for x in validos:
+        numero = None
+        if x["endereco_fixado"]:
+            try:
+                numero = int(x["num"])
+            except (TypeError, ValueError):
+                erros.append(f"SLC linha {x['linha']}: endereço fixado sem número informado para "
+                             f"{x['tag'] or x['tipo']}.")
+        entrada.append({"id": f"SLC linha {x['linha']}", "laco": x["laco"], "tipo": x["tipo"],
+                         "endereco_fixado": x["endereco_fixado"], "numero_endereco": numero})
+    atribuidos, erros_end = atribuir_enderecos_e_tags(pf, entrada)
+    erros += erros_end
+    for x, a in zip(validos, atribuidos):
+        tag_informada, num_informado = x["tag"], x["num"]
+        x["tag_informada"] = tag_informada
+        x["numero_endereco"] = a["numero_endereco"]
+        x["end"] = a["endereco"]
+        x["tag"] = a["tag"]
+        if not x["endereco_fixado"]:
+            if tag_informada and tag_informada != x["tag"]:
+                avisos.append(f"SLC linha {x['linha']}: tag '{tag_informada}' informada difere da calculada "
+                               f"'{x['tag']}'; usando a calculada.")
+            if x["tipo"] != "ISO" and num_informado not in (None, ""):
+                try:
+                    diferente = int(num_informado) != x["numero_endereco"]
+                except (TypeError, ValueError):
+                    diferente = True
+                if diferente:
+                    avisos.append(f"SLC linha {x['linha']}: endereço '{num_informado}' informado difere do "
+                                   f"calculado '{x['numero_endereco']}'; usando o calculado.")
 
     nacs_central = {n for n, _, _ in pf["nacs"]}
     usados = {}
@@ -181,7 +198,8 @@ def validar(d):
             c["elr"] = c["elr"] or pf["elr_nac"]
         else:
             c["origem_tipo"], c["origem_num"], c["origem_tag"] = "MODULO", None, c["origem"]
-            mod = next((x for x in d["slc"] if x["tag"].upper() == c["origem"]), None)
+            mod = next((x for x in d["slc"]
+                        if c["origem"] in (x["tag"].upper(), (x.get("tag_informada") or "").upper())), None)
             if not mod:
                 erros.append(f"{ref}: origem '{c['origem']}' não é NAC da central nem tag de módulo do laço.")
             elif mod["tipo"] != "MC":
@@ -201,6 +219,13 @@ def validar(d):
         if not any(a["circuito"] == c["circuito"] for a in d["avisadores"]):
             avisos.append(f"Circuito {c['circuito']} sem avisadores.")
     d["avisadores"].sort(key=lambda a: (a["circuito"], a["seq"]))
+    atribuidos_av = atribuir_tags_avisadores(d["avisadores"])
+    for a, at in zip(d["avisadores"], atribuidos_av):
+        tag_informada = a["tag"]
+        a["tag"] = at["tag"]
+        if tag_informada and tag_informada != a["tag"]:
+            avisos.append(f"Avisadores linha {a['linha']}: tag '{tag_informada}' informada difere da calculada "
+                           f"'{a['tag']}'; usando a calculada.")
     if not d["slc"]:
         erros.append("Nenhum dispositivo na aba SLC.")
     for x in d["slc"]:

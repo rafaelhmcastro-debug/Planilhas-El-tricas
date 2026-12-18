@@ -46,17 +46,30 @@ Dependências: `ezdxf>=1.4`, `matplotlib>=3.8`, `openpyxl>=3.1`.
 ## 4. Planilha de entrada (abas)
 | Aba | Colunas |
 | --- | --- |
-| Projeto | Chave, Campo, Valor. Chaves: tecnologia, cliente, obra_1..3, titulo1, titulo2, documento, num_tipo, num_discip, num_projeto, num_seq, rev, projetista, escala |
+| Projeto | Chave, Campo, Valor. Chaves: tecnologia, **tag_painel** (identifica a central no desenho, ex. "CAI-01"; sem espaços, até 12 caracteres), cliente, obra_1..3, titulo1, titulo2, documento, num_tipo, num_discip, num_projeto, num_seq, rev, projetista, escala |
 | Revisoes | Rev, T.E., Descrição, Des., Proj., Ver., Apr., Data (máx. 5 no carimbo) |
 | Areas | Código, Linha 1, Linha 2 (rótulo da área em 2 linhas, ex. "ÁREA A" / "CASA DE BOMBAS") |
-| SLC | Laço, Sequência no cabo, Tipo (DF, DT, AM, MM, MC, MR, ISO), Endereço (nº), Tag, Área, Modelo, Equip. campo código, Equip. campo descrição |
+| SLC | Laço, Sequência no cabo, Tipo (DF, DT, AM, MM, MC, MR, ISO), Endereço (nº), Tag, Área, Modelo, Equip. campo código, Equip. campo descrição, **Endereço fixado? (SIM/vazio)** |
 | Circuitos | Circuito, Origem (NAC1..NAC4 da central **ou** tag do MC), Área, ELR (vazio = padrão) |
 | Avisadores | Circuito, Sequência, Tag, Área, Modelo |
 | CausaEfeito | Linha 1 = saídas; demais linhas = entrada + "X" nas saídas acionadas |
 
-Validações atuais: tecnologia cadastrada; laço existente; endereço 1..159 sem repetição (faixas D e M separadas);
-tag e sequência únicas; limite por laço; área cadastrada; NAC da central existente e não repetido; origem de NAC de
-módulo deve ser MC do laço; avisos para módulo sem equipamento de campo e circuito sem avisador.
+**Endereço e tag automáticos** (`catalogo.atribuir_enderecos_e_tags` / `atribuir_tags_avisadores`, chamadas de
+dentro de `dados.validar`): calculados pela posição física no cabo (coluna Sequência), nunca pelo que está
+digitado nas colunas Endereço/Tag. Detectores (DF, DT) e módulos (AM, MM, MC, MR) têm faixas de numeração
+**independentes** (1º detector = 001, 2º = 002...; 1º módulo = 001, 2º = 002..., não importa o tipo); ISO não
+consome número de detector/módulo (tem só uma tag própria, contada à parte por laço: L{laço}ISOnn). Tag do
+dispositivo: `L{laço}{TIPO}{endereço-3-dígitos}` (ex. `L1DT059`); tag do avisador: `{circuito}AVnn` (ex. `NAC1AV01`).
+O que estiver digitado em Endereço/Tag na planilha é só informativo: se diferir do calculado, vira aviso (não
+erro) e o calculado prevalece. Exceção: linha com **Endereço fixado? = SIM** mantém o número digitado (serve
+para ampliar um sistema já instalado sem renumerar o que já existe); as demais linhas automáticas pulam esse
+número ao contar. Validação de faixa (1 a 159) e de repetição roda só nas linhas fixadas.
+
+Validações atuais: tecnologia cadastrada; tag do painel sem espaços e até 12 caracteres; laço existente;
+endereço automático (ver acima) com limite por laço (159 detectores + 159 módulos); sequência única por laço;
+área cadastrada; NAC da central existente e não repetido; origem de NAC de módulo deve ser MC do laço (aceita
+tanto a tag calculada quanto a tag informada na planilha); avisos para módulo sem equipamento de campo e
+circuito sem avisador.
 
 ## 5. Dados dos fabricantes (extraídos dos manuais — fonte da verdade dos bornes)
 ### 5.1 NOTIFIER NFS-320 (manual de instalação 52745PO:M2, 21/04/2015)
@@ -167,12 +180,16 @@ rodar o exemplo e o caso grande e conferir também o PDF visualmente.
 - Planilha com erros deve listar todos os erros com a linha e não gerar arquivos.
 
 ## 10. Exemplo de projeto (planilha modelo)
-NFS-320, laço 1 classe A: Área A casa de bombas (ISO-01, DF-01..03, DT-04, AM-01..03, MM-11 chave de fluxo,
-MM-12 supervisão de válvula, MM-13 bomba em funcionamento, MM-14 falha de bomba); Área B subestação (ISO-02,
-DF-05..07, DT-08, AM-04..06, MM-15/16 VESDA alarme/falha, MC-17 NAC-R, MR-18 desliga ventilação); Área C sala de
-controle (ISO-03, DF-09/10, AM-07..10, MR-19 damper, MR-20 libera portas, código de campo "PO").
-NAC1 (TB9, 4 avisadores, área A), NAC2 (TB8, 3, área C), NAC-R (MC-17, 3, área B). Lógica: detector aciona o NAC da
-própria área; acionador aciona evacuação geral; supervisão/falha só indicação.
+NFS-320, tag do painel "CAI-01", laço 1 classe A. Tags abaixo são as calculadas (automáticas - ver §4); as colunas
+Endereço/Tag da planilha modelo trazem a numeração antiga só como exemplo de entrada informativa (viram aviso e
+são substituídas). Área A casa de bombas (L1ISO01, L1DF001..003, L1DT004, L1AM001..003, L1MM004 chave de fluxo,
+L1MM005 supervisão de válvula, L1MM006 bomba em funcionamento, L1MM007 falha de bomba); Área B subestação
+(L1ISO02, L1DF005..007, L1DT008, L1AM008..010, L1MM011/012 VESDA alarme/falha, L1MC013 NAC-R, L1MR014 desliga
+ventilação); Área C sala de controle (L1ISO03, L1DF009/010, L1AM015..018, L1MR019 damper, L1MR020 libera portas,
+código de campo "PO").
+NAC1 (TB9, avisadores NAC1AV01..04, área A), NAC2 (TB8, NAC2AV01..03, área C), NAC-R (origem L1MC013, avisadores
+NAC-RAV01..03, área B). Lógica: detector aciona o NAC da própria área; acionador aciona evacuação geral;
+supervisão/falha só indicação.
 
 ## 11. Pendências (próximos passos)
 1. **Símbolos ABNT NBR 17240 Anexo A**: aguardar foto/scan da pág. 49 da norma e trocar `d_detector`, `d_caixa`,

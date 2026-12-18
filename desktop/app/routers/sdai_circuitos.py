@@ -13,6 +13,7 @@ import json
 import re
 import sys
 import tempfile
+import uuid
 from pathlib import Path
 
 import openpyxl
@@ -22,6 +23,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from .. import models
 from ..database import get_db
+from ..sdai_diagrama import catalogo as sdai_catalogo
 from ..sdai_diagrama import dados as sdai_dados
 from ..sdai_diagrama import gerar_projeto
 from ..sdai_circuitos import schemas
@@ -91,6 +93,27 @@ def _causa_efeito_dados(diagrama: SdaiDiagrama) -> dict:
         return {"entradas": [], "saidas": [], "marcas": {}}
 
 
+def _causa_efeito_obj(diagrama: SdaiDiagrama) -> schemas.CausaEfeitoDados:
+    return schemas.CausaEfeitoDados(**_causa_efeito_dados(diagrama))
+
+
+def _texto_entrada_ce(entrada: schemas.EntradaCausaEfeito, por_id_interno: dict) -> str:
+    """Resolve uma entrada da matriz de causa e efeito pro texto plano que a planilha/o gerador
+    de diagrama esperam: tag ATUAL do dispositivo (nunca a tag congelada em algum momento) mais o
+    rótulo livre, ou só o rótulo livre quando a entrada não referencia um dispositivo."""
+    disp = por_id_interno.get(entrada.dispositivo_id) if entrada.dispositivo_id else None
+    if disp and entrada.rotulo_livre:
+        return f"{disp.tag} - {entrada.rotulo_livre}"
+    return disp.tag if disp else entrada.rotulo_livre
+
+
+def _perfil_endereco(diagrama: SdaiDiagrama) -> dict:
+    perfil = sdai_catalogo.PERFIS.get(diagrama.tecnologia)
+    if not perfil:
+        raise HTTPException(422, f"Tecnologia '{diagrama.tecnologia}': perfil de endereçamento não cadastrado.")
+    return perfil
+
+
 def _mem_passos_out(mem) -> list[dict]:
     return mem.to_dict()["passos"]
 
@@ -151,17 +174,24 @@ def duplicar_diagrama(projeto_id: int, diagrama_id: int, payload: schemas.Duplic
     for a in diagrama.areas:
         db.add(SdaiArea(diagrama_id=novo.id, codigo=a.codigo, linha1=a.linha1, linha2=a.linha2, ordem=a.ordem))
     for lc in diagrama.lacos:
-        db.add(SdaiLacoConfig(diagrama_id=novo.id, laco=lc.laco, classe=lc.classe, secao_mm2=lc.secao_mm2,
-                               distancia_retorno_m=lc.distancia_retorno_m, resistencia_max_ohm=lc.resistencia_max_ohm,
-                               comprimento_max_m=lc.comprimento_max_m, capacitancia_pf_m=lc.capacitancia_pf_m,
-                               capacitancia_max_uf=lc.capacitancia_max_uf))
+        db.add(SdaiLacoConfig(diagrama_id=novo.id, laco=lc.laco, tag_painel=lc.tag_painel, classe=lc.classe,
+                               secao_mm2=lc.secao_mm2, distancia_retorno_m=lc.distancia_retorno_m,
+                               resistencia_max_ohm=lc.resistencia_max_ohm, comprimento_max_m=lc.comprimento_max_m,
+                               capacitancia_pf_m=lc.capacitancia_pf_m, capacitancia_max_uf=lc.capacitancia_max_uf))
+    # dispositivos ganham uma identidade (id_interno) NOVA no diagrama duplicado; o mapa abaixo
+    # permite que os circuitos NAC de módulo copiados a seguir apontem pro dispositivo certo.
+    mapa_id_interno = {}
     for d in diagrama.dispositivos_slc:
-        db.add(SdaiSlcDispositivo(diagrama_id=novo.id, laco=d.laco, sequencia=d.sequencia, tipo=d.tipo,
-                                   numero_endereco=d.numero_endereco, tag=d.tag, area_codigo=d.area_codigo,
+        novo_id_interno = str(uuid.uuid4())
+        mapa_id_interno[d.id_interno] = novo_id_interno
+        db.add(SdaiSlcDispositivo(diagrama_id=novo.id, id_interno=novo_id_interno, laco=d.laco,
+                                   sequencia=d.sequencia, tipo=d.tipo, numero_endereco=d.numero_endereco,
+                                   endereco_fixado=d.endereco_fixado, tag=d.tag, area_codigo=d.area_codigo,
                                    modelo=d.modelo, campo_codigo=d.campo_codigo, campo_descricao=d.campo_descricao,
                                    ramal=d.ramal, distancia_anterior_m=d.distancia_anterior_m, ordem=d.ordem))
     for c in diagrama.circuitos:
         novo_c = SdaiCircuito(diagrama_id=novo.id, nome_circuito=c.nome_circuito, origem=c.origem,
+                               origem_dispositivo_id=mapa_id_interno.get(c.origem_dispositivo_id),
                                area_codigo=c.area_codigo, elr=c.elr, classe=c.classe, secao_mm2=c.secao_mm2,
                                tensao_nominal_v=c.tensao_nominal_v, queda_admissivel_pct=c.queda_admissivel_pct,
                                corrente_max_central_a=c.corrente_max_central_a,
@@ -174,7 +204,12 @@ def duplicar_diagrama(projeto_id: int, diagrama_id: int, payload: schemas.Duplic
                                  corrente_alarme_a=av.corrente_alarme_a,
                                  tensao_minima_dispositivo_v=av.tensao_minima_dispositivo_v))
     if diagrama.causa_efeito:
-        db.add(SdaiCausaEfeito(diagrama_id=novo.id, dados=diagrama.causa_efeito.dados))
+        # as entradas podem referenciar dispositivo_id (id_interno) - remapear pros novos ids também.
+        dados_ce = _causa_efeito_dados(diagrama)
+        for entrada in dados_ce.get("entradas", []):
+            if isinstance(entrada, dict) and entrada.get("dispositivo_id") in mapa_id_interno:
+                entrada["dispositivo_id"] = mapa_id_interno[entrada["dispositivo_id"]]
+        db.add(SdaiCausaEfeito(diagrama_id=novo.id, dados=json.dumps(dados_ce, ensure_ascii=False)))
     db.commit()
     db.refresh(novo)
     return novo
@@ -225,12 +260,56 @@ def substituir_lacos(projeto_id: int, diagrama_id: int, payload: schemas.Substit
             response_model=list[schemas.SdaiSlcDispositivoOut])
 def substituir_dispositivos_slc(projeto_id: int, diagrama_id: int, payload: schemas.SubstituirListaDispositivosSlc,
                                  db: Session = Depends(get_db)):
+    """Substitui a lista de dispositivos do laço SLC e recalcula endereço e tag de cada um
+    (`catalogo.atribuir_enderecos_e_tags` - mesma regra do pacote `sdai_diagrama`, por posição
+    dentro de cada laço, respeitando `endereco_fixado`). Não é um delete+recria: cada item com
+    `id_interno` reconhecido faz UPDATE na linha existente (preserva a identidade que os
+    circuitos NAC de módulo e a causa-efeito referenciam); item sem `id_interno`, ou com um que
+    não existe mais neste diagrama, cria uma linha nova com `id_interno` próprio; dispositivo que
+    não veio na lista é removido (e qualquer circuito que apontava pra ele perde a referência)."""
     diagrama = _get_diagrama(db, projeto_id, diagrama_id)
-    db.query(SdaiSlcDispositivo).filter(SdaiSlcDispositivo.diagrama_id == diagrama_id).delete()
-    for i, item in enumerate(payload.dispositivos):
-        dados = item.model_dump()
-        dados["ordem"] = i
-        db.add(SdaiSlcDispositivo(diagrama_id=diagrama_id, **dados))
+    perfil = _perfil_endereco(diagrama)
+
+    itens = sorted(payload.dispositivos, key=lambda it: (it.laco, it.sequencia))
+    entrada = [{"id": it.id_interno or f"(novo, laço {it.laco}, seq. {it.sequencia})", "laco": it.laco,
+                "tipo": it.tipo, "endereco_fixado": it.endereco_fixado,
+                "numero_endereco": it.numero_endereco if it.endereco_fixado else None} for it in itens]
+    atribuidos, erros = sdai_catalogo.atribuir_enderecos_e_tags(perfil, entrada)
+    if erros:
+        raise HTTPException(422, "; ".join(erros))
+
+    existentes = {d.id_interno: d for d in diagrama.dispositivos_slc}
+    mantidos = set()
+    salvos = []
+    for i, (item, a) in enumerate(zip(itens, atribuidos)):
+        obj = existentes.get(item.id_interno) if item.id_interno else None
+        if obj is None:
+            obj = SdaiSlcDispositivo(diagrama_id=diagrama_id, id_interno=item.id_interno or str(uuid.uuid4()))
+            db.add(obj)
+        mantidos.add(obj.id_interno)
+        obj.laco, obj.sequencia, obj.tipo = item.laco, item.sequencia, item.tipo
+        obj.numero_endereco, obj.tag = a["numero_endereco"], a["tag"]
+        obj.endereco_fixado = item.endereco_fixado
+        obj.area_codigo, obj.modelo = item.area_codigo, item.modelo
+        obj.campo_codigo, obj.campo_descricao = item.campo_codigo, item.campo_descricao
+        obj.ramal, obj.distancia_anterior_m = item.ramal, item.distancia_anterior_m
+        obj.ordem = i
+        salvos.append(obj)
+
+    for d in list(diagrama.dispositivos_slc):
+        if d.id_interno not in mantidos:
+            for c in diagrama.circuitos:
+                if c.origem_dispositivo_id == d.id_interno:
+                    c.origem_dispositivo_id = None
+            db.delete(d)
+
+    # origem dos circuitos de módulo (NAC-R) sempre mostra a tag ATUAL do MC, mesmo que o
+    # endereçamento automático tenha acabado de mudar essa tag.
+    por_id_interno = {d.id_interno: d for d in salvos}
+    for c in diagrama.circuitos:
+        if c.origem_dispositivo_id and c.origem_dispositivo_id in por_id_interno:
+            c.origem = por_id_interno[c.origem_dispositivo_id].tag
+
     db.commit()
     db.refresh(diagrama)
     return diagrama.dispositivos_slc
@@ -244,6 +323,7 @@ def substituir_circuitos(projeto_id: int, diagrama_id: int, payload: schemas.Sub
     `.../circuitos/{circuito_id}/avisadores`, que tem sua própria substituição
     em lote, igual ao padrão usado em normas/documentos do memorial_sdai)."""
     diagrama = _get_diagrama(db, projeto_id, diagrama_id)
+    por_id_interno = {d.id_interno: d for d in diagrama.dispositivos_slc}
     existentes = {c.nome_circuito: c for c in diagrama.circuitos}
     nomes_mantidos = {item.nome_circuito for item in payload.circuitos}
     for nome, circuito_removido in list(existentes.items()):
@@ -254,6 +334,14 @@ def substituir_circuitos(projeto_id: int, diagrama_id: int, payload: schemas.Sub
     for i, item in enumerate(payload.circuitos):
         dados = item.model_dump()
         dados["ordem"] = i
+        # origem de NAC de módulo é sempre a tag ATUAL do dispositivo referenciado, nunca o que
+        # a tela mandou em "origem" (que pode estar com a tag antiga, de antes de um recálculo).
+        if dados.get("origem_dispositivo_id"):
+            mod = por_id_interno.get(dados["origem_dispositivo_id"])
+            if not mod:
+                raise HTTPException(422, f"Circuito {item.nome_circuito}: dispositivo de origem não existe mais "
+                                          f"neste diagrama.")
+            dados["origem"] = mod.tag
         existente = existentes.get(item.nome_circuito)
         if existente:
             for campo, valor in dados.items():
@@ -273,10 +361,15 @@ def substituir_avisadores(projeto_id: int, diagrama_id: int, circuito_id: int,
     circuito = next((c for c in diagrama.circuitos if c.id == circuito_id), None)
     if not circuito:
         raise HTTPException(404, "Circuito NAC não encontrado neste diagrama.")
+    itens = sorted(payload.avisadores, key=lambda it: it.sequencia)
+    # tag automática (igual ao pacote sdai_diagrama): {circuito}AVnn, reiniciando a cada circuito -
+    # aqui todos os itens são do MESMO circuito (a lista inteira é substituída de uma vez).
+    atribuidos = sdai_catalogo.atribuir_tags_avisadores([{"circuito": circuito.nome_circuito} for _ in itens])
     db.query(SdaiAvisador).filter(SdaiAvisador.circuito_id == circuito_id).delete()
-    for i, item in enumerate(payload.avisadores):
+    for i, (item, a) in enumerate(zip(itens, atribuidos)):
         dados = item.model_dump()
         dados["sequencia"] = dados.get("sequencia") or i
+        dados["tag"] = a["tag"]
         db.add(SdaiAvisador(circuito_id=circuito_id, **dados))
     db.commit()
     db.refresh(circuito)
@@ -286,7 +379,7 @@ def substituir_avisadores(projeto_id: int, diagrama_id: int, circuito_id: int,
 @router.get("/api/projetos/{projeto_id}/sdai-circuitos/{diagrama_id}/causa-efeito", response_model=schemas.CausaEfeitoDados)
 def obter_causa_efeito(projeto_id: int, diagrama_id: int, db: Session = Depends(get_db)):
     diagrama = _get_diagrama(db, projeto_id, diagrama_id)
-    return schemas.CausaEfeitoDados(**_causa_efeito_dados(diagrama))
+    return _causa_efeito_obj(diagrama)
 
 
 @router.put("/api/projetos/{projeto_id}/sdai-circuitos/{diagrama_id}/causa-efeito", response_model=schemas.CausaEfeitoDados)
@@ -366,7 +459,7 @@ def calcular_nac(projeto_id: int, diagrama_id: int, db: Session = Depends(get_db
 # ---------------------------------------------------------------------------
 
 _CAMPOS_PROJETO_ROTULO = {
-    "tecnologia": "Tecnologia / central", "cliente": "Cliente",
+    "tecnologia": "Tecnologia / central", "tag_painel": "Tag do painel / central", "cliente": "Cliente",
     "obra_1": "Obra - linha 1", "obra_2": "Obra - linha 2 (endereço)", "obra_3": "Obra - linha 3 (cidade / estado)",
     "titulo1": "Título 1", "titulo2": "Título 2", "documento": "Número do documento",
     "num_tipo": "Nº PREVENT - tipo", "num_discip": "Nº PREVENT - disciplina", "num_projeto": "Nº PREVENT - projeto",
@@ -399,15 +492,17 @@ def _construir_planilha(diagrama: SdaiDiagrama) -> openpyxl.Workbook:
 
     ws = wb.create_sheet("SLC")
     ws.append(["Laço", "Sequência no cabo", "Tipo", "Endereço (nº)", "Tag", "Área", "Modelo",
-               "Equip. campo código", "Equip. campo descrição"])
+               "Equip. campo código", "Equip. campo descrição", "Endereço fixado?"])
     for d in sorted(diagrama.dispositivos_slc, key=lambda d: d.ordem):
         ws.append([d.laco, d.sequencia, d.tipo, d.numero_endereco, d.tag, d.area_codigo, d.modelo,
-                   d.campo_codigo, d.campo_descricao])
+                   d.campo_codigo, d.campo_descricao, "SIM" if d.endereco_fixado else ""])
 
+    por_id_interno = {d.id_interno: d for d in diagrama.dispositivos_slc}
     ws = wb.create_sheet("Circuitos")
     ws.append(["Circuito", "Origem", "Área", "ELR"])
     for c in sorted(diagrama.circuitos, key=lambda c: c.ordem):
-        ws.append([c.nome_circuito, c.origem, c.area_codigo, c.elr])
+        mod = por_id_interno.get(c.origem_dispositivo_id) if c.origem_dispositivo_id else None
+        ws.append([c.nome_circuito, mod.tag if mod else c.origem, c.area_codigo, c.elr])
 
     ws = wb.create_sheet("Avisadores")
     ws.append(["Circuito", "Sequência", "Tag", "Área", "Modelo"])
@@ -415,14 +510,13 @@ def _construir_planilha(diagrama: SdaiDiagrama) -> openpyxl.Workbook:
         for av in sorted(c.avisadores, key=lambda a: a.sequencia):
             ws.append([c.nome_circuito, av.sequencia, av.tag, av.area_codigo, av.modelo])
 
-    ce = _causa_efeito_dados(diagrama)
+    ce = _causa_efeito_obj(diagrama)
     ws = wb.create_sheet("CausaEfeito")
-    ws.append([""] + ce.get("saidas", []))
-    marcas = ce.get("marcas", {})
-    for i, entrada in enumerate(ce.get("entradas", [])):
-        linha = [entrada]
-        for j in range(len(ce.get("saidas", []))):
-            linha.append("X" if marcas.get(f"{i},{j}") else "")
+    ws.append([""] + ce.saidas)
+    for i, entrada in enumerate(ce.entradas):
+        linha = [_texto_entrada_ce(entrada, por_id_interno)]
+        for j in range(len(ce.saidas)):
+            linha.append("X" if ce.marcas.get(f"{i},{j}") else "")
         ws.append(linha)
 
     return wb
@@ -464,6 +558,7 @@ def importar_planilha(projeto_id: int, diagrama_id: int, arquivo: UploadFile = F
 
         proj = d["projeto"]
         diagrama.tecnologia = proj["tecnologia"]
+        diagrama.tag_painel = proj.get("tag_painel") or diagrama.tag_painel
         diagrama.cliente = proj["cliente"]
         diagrama.obra_1, diagrama.obra_2, diagrama.obra_3 = (proj["obra"] + ["", "", ""])[:3]
         diagrama.titulo1, diagrama.titulo2 = proj["titulo1"], proj["titulo2"]
@@ -487,26 +582,33 @@ def importar_planilha(projeto_id: int, diagrama_id: int, arquivo: UploadFile = F
             if laco_num not in lacos_existentes:
                 db.add(SdaiLacoConfig(diagrama_id=diagrama_id, laco=laco_num))
 
+        # os endereços/tags já vêm calculados pelo `validar()` (ver app/sdai_diagrama/dados.py) -
+        # a planilha é só informativa; o `id_interno` é novo pra cada dispositivo importado.
         db.query(SdaiSlcDispositivo).filter(SdaiSlcDispositivo.diagrama_id == diagrama_id).delete()
+        db.flush()
+        dispositivos_criados = []
         for i, x in enumerate(d["slc"]):
-            try:
-                numero_endereco = int(x["num"])
-            except (TypeError, ValueError):
-                numero_endereco = None
-            db.add(SdaiSlcDispositivo(
-                diagrama_id=diagrama_id, laco=x["laco"], sequencia=x["seq"], tipo=x["tipo"],
-                numero_endereco=numero_endereco,
+            obj = SdaiSlcDispositivo(
+                diagrama_id=diagrama_id, id_interno=str(uuid.uuid4()), laco=x["laco"], sequencia=x["seq"],
+                tipo=x["tipo"], numero_endereco=x.get("numero_endereco"),
+                endereco_fixado=bool(x.get("endereco_fixado")),
                 tag=x["tag"], area_codigo=x["area"], modelo=x["modelo"],
                 campo_codigo=x["campo_cod"], campo_descricao=x["campo_desc"],
                 ramal="principal", distancia_anterior_m=0.0, ordem=i,
-            ))
+            )
+            db.add(obj)
+            dispositivos_criados.append(obj)
+        por_tag = {obj.tag: obj for obj in dispositivos_criados}
 
         circuitos_antigos_ids = [c.id for c in diagrama.circuitos]
         if circuitos_antigos_ids:
             db.query(SdaiAvisador).filter(SdaiAvisador.circuito_id.in_(circuitos_antigos_ids)).delete(synchronize_session=False)
         db.query(SdaiCircuito).filter(SdaiCircuito.diagrama_id == diagrama_id).delete()
         for i, c in enumerate(d["circuitos"]):
-            circuito_orm = SdaiCircuito(diagrama_id=diagrama_id, nome_circuito=c["circuito"], origem=c["origem"],
+            mod = por_tag.get(c.get("origem_tag")) if c["origem_tipo"] == "MODULO" else None
+            circuito_orm = SdaiCircuito(diagrama_id=diagrama_id, nome_circuito=c["circuito"],
+                                         origem=mod.tag if mod else c["origem"],
+                                         origem_dispositivo_id=mod.id_interno if mod else None,
                                          area_codigo=c["area"], elr=c["elr"], ordem=i)
             db.add(circuito_orm)
             db.flush()
@@ -515,9 +617,12 @@ def importar_planilha(projeto_id: int, diagrama_id: int, arquivo: UploadFile = F
                                      area_codigo=av["area"], modelo=av["modelo"],
                                      distancia_anterior_m=0.0, corrente_alarme_a=0.0))
 
+        # a planilha standalone não tem id_interno - entradas de causa-efeito importadas de Excel
+        # viram texto livre (sem dispositivo_id); a tela pode depois ligá-las a um dispositivo.
         ce = d["ce"]
         conteudo_ce = json.dumps({
-            "entradas": ce["entradas"], "saidas": ce["saidas"],
+            "entradas": [{"dispositivo_id": None, "rotulo_livre": e} for e in ce["entradas"]],
+            "saidas": ce["saidas"],
             "marcas": {f"{i},{j}": True for (i, j) in ce["marcas"]},
         }, ensure_ascii=False)
         if diagrama.causa_efeito:

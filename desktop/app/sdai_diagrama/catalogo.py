@@ -77,3 +77,127 @@ def chaves(end):
         return ""
     n = int(end[2:])
     return f"DEZ {n // 10}  UNI {n % 10}"
+
+
+# ---------------------------------------------------------------- endereço e tag automáticos
+# Formato das tags automáticas — mude só aqui se precisar (pedido: "deixe o formato em uma
+# constante fácil de mudar"). Endereço (campo "end") continua no formato de `endereco()`
+# acima (ex.: "1D001"), específico de cada fabricante; a tag é sempre no mesmo padrão,
+# independente do perfil, porque identifica o dispositivo no desenho/planilha/matriz.
+def formatar_tag_dispositivo(laco, tipo, numero):
+    return f"L{laco}{tipo}{numero:03d}"
+
+
+def formatar_tag_isolador(laco, numero):
+    return f"L{laco}ISO{numero:02d}"
+
+
+def formatar_tag_avisador(circuito, numero):
+    return f"{circuito}AV{numero:02d}"
+
+
+def atribuir_enderecos_e_tags(perfil, dispositivos):
+    """Atribui número de endereço, string de endereço (`endereco()`) e tag automática a
+    cada dispositivo do laço SLC, pela POSIÇÃO na lista — nunca por número digitado, exceto
+    nas linhas com `endereco_fixado` (ampliação de sistema existente).
+
+    `dispositivos`: lista de dicts, já ORDENADA na ordem desejada (ordem de "sequencia"
+    dentro de cada laço — esta função não reordena, só numera na ordem em que aparece),
+    cada um com as chaves:
+      - "id": qualquer identificador, só para as mensagens de erro (não entra no cálculo)
+      - "laco": int
+      - "tipo": DF/DT/AM/MM/MC/MR/ISO
+      - "endereco_fixado": bool — linha com o número digitado manualmente
+      - "numero_endereco": int ou None — usado só quando endereco_fixado é True
+
+    Devolve `(dispositivos_atualizados, erros)`: uma NOVA lista de dicts (cópias — não
+    modifica a lista recebida), cada uma com "numero_endereco", "endereco" e "tag"
+    preenchidos. ISO não tem numero_endereco/endereco (fica "-" — não consome número de
+    detector/módulo), só uma tag numerada à parte, por laço.
+
+    Perfis Notifier (`formato_endereco == "notifier"`): detectores e módulos têm faixas
+    independentes (TIPOS[tipo][2] = detector?), cada uma 1..limite_do_perfil. Outros formatos
+    (ex.: Simplex, quando cadastrado): faixa única 1..250 combinando detectores e módulos —
+    ainda não há perfil assim em `PERFIS`, então este ramo não roda hoje; ao cadastrar um,
+    ajustar o limite combinado se o manual especificar outro valor.
+
+    Linha fixada mantém o número digitado; as demais PULAM esse número ao contar (servem
+    pra ampliar um sistema já instalado sem renumerar o que já existe). Validação de faixa e
+    de repetição roda só nas linhas fixadas — as automáticas não podem ser inválidas por
+    construção, já que a contagem pula qualquer número já tomado por uma fixada.
+    """
+    erros = []
+    resultado = [dict(d) for d in dispositivos]
+
+    por_laco: dict[int, list[dict]] = {}
+    for d in resultado:
+        por_laco.setdefault(d["laco"], []).append(d)
+
+    for laco, itens in por_laco.items():
+        notifier = perfil["formato_endereco"] == "notifier"
+        # contador[True] = detectores, contador[False] = módulos (ou um único "combinado"
+        # quando o formato não separa faixas — ver docstring).
+        fixados: dict[bool, set[int]] = {True: set(), False: set()}
+        for d in itens:
+            if d["tipo"] == "ISO" or not d.get("endereco_fixado"):
+                continue
+            det = TIPOS[d["tipo"]][2] if notifier else "combinado"
+            n = d.get("numero_endereco")
+            if n is None:
+                erros.append(f"{d.get('id', '?')}: endereço fixado sem número informado.")
+                continue
+            lim = (perfil["det_por_laco"] if det else perfil["mod_por_laco"]) if notifier \
+                else perfil.get("endereco_unico_por_laco", 250)
+            if not (1 <= n <= lim):
+                erros.append(f"{d.get('id', '?')}: endereço fixado {n} fora da faixa 1 a {lim}.")
+            if n in fixados[det]:
+                erros.append(f"{d.get('id', '?')}: endereço fixado {n} repetido no laço {laco}.")
+            fixados[det].add(n)
+
+        contador: dict[bool, int] = {True: 0, False: 0}
+        contador_iso = 0
+        for d in itens:
+            if d["tipo"] == "ISO":
+                contador_iso += 1
+                d["numero_endereco"] = None
+                d["endereco"] = "-"
+                d["tag"] = formatar_tag_isolador(laco, contador_iso)
+                continue
+            det = TIPOS[d["tipo"]][2] if notifier else "combinado"
+            if d.get("endereco_fixado") and d.get("numero_endereco") is not None:
+                numero = d["numero_endereco"]
+            else:
+                contador[det] += 1
+                while contador[det] in fixados[det]:
+                    contador[det] += 1
+                numero = contador[det]
+            d["numero_endereco"] = numero
+            d["endereco"] = endereco(perfil, laco, d["tipo"], numero)
+            d["tag"] = formatar_tag_dispositivo(laco, d["tipo"], numero)
+
+        if notifier:
+            for det, rotulo, lim in ((True, "detectores", perfil["det_por_laco"]),
+                                      (False, "módulos", perfil["mod_por_laco"])):
+                total = sum(1 for d in itens if d["tipo"] != "ISO" and TIPOS[d["tipo"]][2] == det)
+                if total > lim:
+                    erros.append(f"Laço {laco}: {total} {rotulo} (limite {lim}).")
+        else:
+            lim = perfil.get("endereco_unico_por_laco", 250)
+            total = sum(1 for d in itens if d["tipo"] != "ISO")
+            if total > lim:
+                erros.append(f"Laço {laco}: {total} dispositivos endereçáveis (limite {lim}).")
+
+    return resultado, erros
+
+
+def atribuir_tags_avisadores(avisadores):
+    """Mesma lógica de numeração automática, para os avisadores de um circuito NAC: tag =
+    `formatar_tag_avisador(circuito, nº)`, numerado na ordem da lista (já ordenada por
+    "sequencia"), reiniciando a contagem a cada circuito. `avisadores`: lista de dicts com
+    "circuito" e "sequencia". Devolve uma NOVA lista (cópias) com "tag" preenchida."""
+    resultado = [dict(a) for a in avisadores]
+    contador: dict[str, int] = {}
+    for a in resultado:
+        contador[a["circuito"]] = contador.get(a["circuito"], 0) + 1
+        a["tag"] = formatar_tag_avisador(a["circuito"], contador[a["circuito"]])
+    return resultado

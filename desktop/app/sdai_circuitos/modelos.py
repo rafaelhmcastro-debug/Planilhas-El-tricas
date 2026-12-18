@@ -1,3 +1,4 @@
+import uuid
 from datetime import datetime
 
 from sqlalchemy import (
@@ -20,6 +21,7 @@ class SdaiDiagrama(Base):
 
     # Campos da aba "Projeto" da planilha do sdai_diagrama (ver app/sdai_diagrama/dados.py CAMPOS_PROJETO).
     tecnologia = Column(String, nullable=False, default="NFS-320")
+    tag_painel = Column(String, nullable=False, default="CAI-01")  # identifica a central no desenho/carimbo
     cliente = Column(String, nullable=False, default="")
     obra_1 = Column(String, nullable=False, default="")
     obra_2 = Column(String, nullable=False, default="")
@@ -99,6 +101,7 @@ class SdaiLacoConfig(Base):
     id = Column(Integer, primary_key=True)
     diagrama_id = Column(Integer, ForeignKey("sdai_diagramas.id"), nullable=False)
     laco = Column(Integer, nullable=False, default=1)
+    tag_painel = Column(String, nullable=True)  # override por laço (futuro: múltiplas centrais) - None = usa o do diagrama
     classe = Column(String, nullable=False, default="B")  # A, B, X ou W
     secao_mm2 = Column(Float, nullable=False, default=1.5)
     distancia_retorno_m = Column(Float, nullable=True)  # só classe A — None = usa a soma da ida (ver core.sdai_eletrica)
@@ -116,11 +119,16 @@ class SdaiSlcDispositivo(Base):
     __tablename__ = "sdai_slc_dispositivos"
 
     id = Column(Integer, primary_key=True)
+    # identidade estável do dispositivo: a tag muda quando o endereço automático é recalculado
+    # (inserção/remoção/reordenação/troca de tipo), então NAC de módulo e causa-efeito referenciam
+    # este id, nunca a tag (ver catalogo.atribuir_enderecos_e_tags e routers/sdai_circuitos.py).
+    id_interno = Column(String, nullable=False, default=lambda: str(uuid.uuid4()), unique=True)
     diagrama_id = Column(Integer, ForeignKey("sdai_diagramas.id"), nullable=False)
     laco = Column(Integer, nullable=False, default=1)
     sequencia = Column(Integer, nullable=False, default=0)
     tipo = Column(String, nullable=False)  # DF, DT, AM, MM, MC, MR, ISO
     numero_endereco = Column(Integer, nullable=True)
+    endereco_fixado = Column(Boolean, nullable=False, default=False)  # mantém o nº digitado (ampliação de sistema)
     tag = Column(String, nullable=False, default="")
     area_codigo = Column(String, nullable=False, default="")
     modelo = Column(String, nullable=False, default="")
@@ -141,7 +149,8 @@ class SdaiCircuito(Base):
     id = Column(Integer, primary_key=True)
     diagrama_id = Column(Integer, ForeignKey("sdai_diagramas.id"), nullable=False)
     nome_circuito = Column(String, nullable=False)
-    origem = Column(String, nullable=False, default="")
+    origem = Column(String, nullable=False, default="")  # "NAC1".."NAC4" OU cache da tag atual do módulo (ver origem_dispositivo_id)
+    origem_dispositivo_id = Column(String, ForeignKey("sdai_slc_dispositivos.id_interno"), nullable=True)
     area_codigo = Column(String, nullable=False, default="")
     elr = Column(String, nullable=False, default="")
     classe = Column(String, nullable=False, default="B")
