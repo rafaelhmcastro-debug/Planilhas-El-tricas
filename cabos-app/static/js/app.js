@@ -1,5 +1,11 @@
 const App = (() => {
   async function init() {
+    const token = localStorage.getItem('auth_token');
+    if (!token) {
+      window.location.href = '/login.html';
+      return;
+    }
+
     try {
       await carregarProjetos();
     } catch (e) {
@@ -7,8 +13,8 @@ const App = (() => {
       return;
     }
     renderTopbar();
-    renderTabs();
-    irPara(State.getProjetoAtivo() ? "equipamentos" : "projetos");
+    await renderTabs();
+    await irPara(State.getProjetoAtivo() ? "equipamentos" : "projetos");
   }
 
   async function carregarProjetos() {
@@ -32,6 +38,7 @@ const App = (() => {
         ${projetos.map((p) => `<option value="${p.id}" ${ativo && ativo.id === p.id ? "selected" : ""}>${Util.esc(p.numero_projeto)} — ${Util.esc(p.nome_projeto)}</option>`).join("")}
       </select>
       ${ativo ? `<span class="tag">${Util.esc(ativo.revisao || "")}</span>` : ""}
+      <button id="btn-logout" style="margin-left: auto; padding: 6px 12px; background: #ef4444; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 12px;">Sair</button>
     `;
     document.getElementById("sel-projeto").addEventListener("change", (e) => {
       const id = Number(e.target.value);
@@ -40,13 +47,36 @@ const App = (() => {
       renderTopbar();
       irPara(p ? "equipamentos" : "projetos");
     });
+    document.getElementById("btn-logout").addEventListener("click", () => {
+      if (confirm("Tem certeza que deseja sair?")) {
+        localStorage.removeItem('auth_token');
+        window.location.href = '/login.html';
+      }
+    });
   }
 
-  function renderTabs() {
+  async function renderTabs() {
     const nav = document.getElementById("tabs");
     const ativa = State.getTelaAtiva();
     const ativo = State.getProjetoAtivo();
-    nav.innerHTML = State.TELAS.map((t) => `
+
+    let usuarioRole = null;
+    try {
+      const token = localStorage.getItem('auth_token');
+      if (token) {
+        const resp = await fetch('/api/auth/perfil', {
+          headers: { 'Authorization': `Bearer ${token}` }
+        });
+        if (resp.ok) {
+          const user = await resp.json();
+          usuarioRole = user.role;
+        }
+      }
+    } catch (e) { /* ignore */ }
+
+    nav.innerHTML = State.TELAS
+      .filter(t => !t.apenasAdmin || usuarioRole === 'admin')
+      .map((t) => `
       <button data-tela="${t.id}" class="${t.id === ativa ? "ativo" : ""}" ${t.exigeProjeto && !ativo ? "disabled title='Selecione um projeto primeiro'" : ""}>
         ${t.label}
       </button>
@@ -61,13 +91,14 @@ const App = (() => {
       telaId = "projetos";
     }
     State.setTelaAtiva(telaId);
-    renderTabs();
+    await renderTabs();
     const conteudo = document.getElementById("conteudo");
     conteudo.innerHTML = '<div class="vazio">Carregando…</div>';
     try {
       const modulos = {
         projetos: TelaProjetos, equipamentos: TelaEquipamentos, infraestrutura: TelaInfraestrutura,
         cabos: TelaCabos, cargas: TelaCargas, relatorios: TelaRelatorios, config: TelaConfig,
+        perfil: TelaPerfil, admin: TelaAdmin, risco5419: TelaRisco5419,
       };
       await modulos[telaId].render(conteudo);
     } catch (e) {
@@ -79,7 +110,7 @@ const App = (() => {
   async function recarregarProjetosERender() {
     await carregarProjetos();
     renderTopbar();
-    renderTabs();
+    await renderTabs();
   }
 
   return { init, irPara, recarregarProjetosERender };

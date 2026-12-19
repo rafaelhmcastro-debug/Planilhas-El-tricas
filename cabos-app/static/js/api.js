@@ -1,6 +1,12 @@
 const Api = (() => {
   async function req(method, url, body, isForm) {
     const opts = { method, headers: {} };
+
+    const token = localStorage.getItem('auth_token');
+    if (token) {
+      opts.headers["Authorization"] = `Bearer ${token}`;
+    }
+
     if (body !== undefined) {
       if (isForm) {
         opts.body = body;
@@ -10,6 +16,13 @@ const Api = (() => {
       }
     }
     const resp = await fetch(url, opts);
+
+    if (resp.status === 401) {
+      localStorage.removeItem('auth_token');
+      window.location.href = '/login.html';
+      return;
+    }
+
     if (!resp.ok) {
       let msg = `Erro ${resp.status}`;
       try {
@@ -91,5 +104,29 @@ const Api = (() => {
 
     // Relatórios (URLs diretas para download)
     urlRelatorio: (pid, nome, params) => `/api/projetos/${pid}/relatorios/${nome}${params ? "?" + new URLSearchParams(params) : ""}`,
+
+    // Risco de descargas atmosféricas (NBR 5419-2)
+    ngUfs: () => get("/api/risco5419/ng/ufs"),
+    ngBuscarMunicipios: (uf, q) => get(`/api/risco5419/ng/municipios?${new URLSearchParams({ uf, q: q || "" })}`),
+    opcoesTabelaRisco: (tabela) => get(`/api/risco5419/tabelas/${tabela}`),
+    listarAnalisesRisco: (pid) => get(`/api/projetos/${pid}/risco5419/analises`),
+    obterAnaliseRisco: (pid, id) => get(`/api/projetos/${pid}/risco5419/analises/${id}`),
+    criarAnaliseRisco: (pid, a) => post(`/api/projetos/${pid}/risco5419/analises`, a),
+    removerAnaliseRisco: (pid, id) => del(`/api/projetos/${pid}/risco5419/analises/${id}`),
+    obterEstruturaRisco: (pid, aid) => get(`/api/projetos/${pid}/risco5419/analises/${aid}/estrutura`),
+    salvarEstruturaRisco: (pid, aid, e) => put(`/api/projetos/${pid}/risco5419/analises/${aid}/estrutura`, e),
+    listarZonasRisco: (pid, aid) => get(`/api/projetos/${pid}/risco5419/analises/${aid}/zonas`),
+    criarZonaRisco: (pid, aid, z) => post(`/api/projetos/${pid}/risco5419/analises/${aid}/zonas`, z),
+    removerZonaRisco: (pid, aid, id) => del(`/api/projetos/${pid}/risco5419/analises/${aid}/zonas/${id}`),
+    listarLinhasRisco: (pid, aid) => get(`/api/projetos/${pid}/risco5419/analises/${aid}/linhas`),
+    criarLinhaRisco: (pid, aid, l) => post(`/api/projetos/${pid}/risco5419/analises/${aid}/linhas`, l),
+    removerLinhaRisco: (pid, aid, id) => del(`/api/projetos/${pid}/risco5419/analises/${aid}/linhas/${id}`),
+    obterMedidasRisco: (pid, aid) => get(`/api/projetos/${pid}/risco5419/analises/${aid}/medidas-protecao`),
+    salvarMedidasRisco: (pid, aid, m) => put(`/api/projetos/${pid}/risco5419/analises/${aid}/medidas-protecao`, m),
+    calcularRisco: (pid, aid) => post(`/api/projetos/${pid}/risco5419/analises/${aid}/calcular`),
+    obterResultadoRisco: (pid, aid) => get(`/api/projetos/${pid}/risco5419/analises/${aid}/resultado`),
+    obterMemoriaRisco: (pid, aid) => get(`/api/projetos/${pid}/risco5419/analises/${aid}/memoria-calculo`),
+    pendenciasExportacaoRisco: (pid, aid) => get(`/api/projetos/${pid}/risco5419/analises/${aid}/pendencias-exportacao`),
+    urlExportarDocxRisco: (pid, aid) => `/api/projetos/${pid}/risco5419/analises/${aid}/exportar-docx`,
   };
 })();

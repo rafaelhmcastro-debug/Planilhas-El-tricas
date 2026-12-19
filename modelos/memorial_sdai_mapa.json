@@ -1,0 +1,73 @@
+{
+  "_comentario": "Mapeamento usado por ferramentas/motor_memorial_sdai.py para remover capítulos/trechos do modelo preparado (memorial_descritivo_SDAI_modelo.docx) conforme as soluções/documentos escolhidos pelo usuário. Busca de título ignora maiúsculas, acentos e espaços extras. Núcleo (OBJETIVO, DOCUMENTOS DE REFERÊNCIA, CRITÉRIOS DE PROJETO, INFORMAÇÕES PARA INÍCIO DO PROJETO, DOCUMENTAÇÃO DE PROJETO, REQUISITOS DE PROJETOS, EQUIPAMENTO DE CONTROLE E INDICAÇÃO, INFRAESTRUTURA, COMISSIONAMENTO, MANUTENÇÃO, ENTREGA TÉCNICA E DOCUMENTAÇÃO) não precisa de regra — fica sempre.",
+
+  "derivadas": {
+    "det_automatico": {
+      "qualquer_de": ["fumaca_pontual", "aspiracao", "linear_fumaca", "calor_pontual", "linear_calor", "chama", "combinados", "tunel", "duto"],
+      "_nota": "tunel/duto entraram aqui porque seus subcapítulos (\"Aplicação em túnel de serviço\"/\"...sistemas de tratamento de ar\") estão DENTRO do capítulo \"Detectores automáticos de incêndio\" — sem isso, marcar só tunel/duto (sem nenhum outro detector) removia o capítulo pai e apagava o próprio subcapítulo que o usuário pediu. Achado na verificação da Fase C, não estava no mapeamento original."
+    }
+  },
+
+  "regras_titulo": [
+    {"titulo": "Detectores automáticos de incêndio", "nivel": 1, "solucao": "det_automatico"},
+    {"titulo": "Detectores de fumaça e de monóxido de carbono", "nivel": 1, "solucao": "fumaca_pontual"},
+    {"titulo": "Detector de fumaça por aspiração", "nivel": 1, "solucao": "aspiracao"},
+    {"titulo": "Detector linear de fumaça", "nivel": 1, "solucao": "linear_fumaca"},
+    {"titulo": "Detectores de calor", "nivel": 1, "solucao": "calor_pontual"},
+    {"titulo": "Detector linear de calor", "nivel": 1, "solucao": "linear_calor"},
+    {"titulo": "Detector de chama", "nivel": 1, "solucao": "chama", "_nota": "título original do modelo era \"DETECTORES DE INCÊNDIO POR VÍDEO (DIV)\" — renomeado por preparar_modelo.py (ver seção 8 do relatório: todo o corpo já era sobre detector de chama, o título estava errado)."},
+    {"titulo": "Detectores combinados", "nivel": 1, "solucao": "combinados"},
+    {"titulo": "Acionadores manuais", "nivel": 1, "solucao": "acionadores"},
+    {"titulo": "Avisadores de alarme de incêndio", "nivel": 1, "solucao": "aviso_sonoro", "_nota": "este capítulo só tem subcapítulos \"Geral\" e \"Avisadores Sonoros\" — nada de visual; \"Avisadores visuais\" é capítulo próprio (regra abaixo), por isso Geral depende só de aviso_sonoro."},
+    {"titulo": "Avisadores visuais", "nivel": 1, "solucao": "aviso_visual"},
+    {"titulo": "Sistemas automáticos de supressão de incêndio", "nivel": 1, "solucao": "supressao"},
+    {"titulo": "Controle de fumaça e gases quentes", "nivel": 1, "solucao": "controle_fumaca"},
+    {"titulo": "Monitoramento remoto", "nivel": 1, "solucao": "monit_remoto"},
+    {"titulo": "Interface com equipamentos e sistemas utilizando dispositivos de entrada e/ou saída", "nivel": 1, "solucao": "interfaces"},
+
+    {"titulo": "Aplicação em túnel de serviço", "nivel": 2, "solucao": "tunel", "_nota": "subcapítulo de Detectores automáticos de incêndio."},
+    {"titulo": "Aplicação em sistemas de tratamento de ar", "nivel": 2, "solucao": "duto", "_nota": "subcapítulo de Detectores automáticos de incêndio."},
+
+    {"titulo": "Topologia em Malha (Mesh - Wireless)", "nivel": 3, "solucao": "wireless"},
+    {"titulo": "Caminho de transmissão por rádio (wireless)", "nivel": 2, "solucao": "wireless"},
+
+    {"titulo": "Topologia aberta", "nivel": 3, "solucao": "infra_topologia_aberta"},
+    {"titulo": "Topologia em anel", "nivel": 3, "solucao": "infra_topologia_anel"},
+    {"titulo": "Topologia redundante", "nivel": 3, "solucao": "infra_topologia_redundante"},
+    {"titulo": "Classe A", "nivel": 3, "solucao": "infra_classe_a"},
+    {"titulo": "Classe B", "nivel": 3, "solucao": "infra_classe_b"},
+    {"titulo": "Classe X", "nivel": 3, "solucao": "infra_classe_x"},
+    {"titulo": "Classe W", "nivel": 3, "solucao": "infra_classe_w"},
+    {"titulo": "Bandejas:", "nivel": 3, "solucao": "infra_bandejas"},
+    {"titulo": "Eletrodutos:", "nivel": 3, "solucao": "infra_eletrodutos"},
+    {"titulo": "Instalações Aparentes", "nivel": 3, "solucao": "infra_aparente"}
+  ],
+
+  "regras_documento": [
+    {"titulo": "MEMORIAL DESCRITIVO", "nivel": 3, "documento": "memorial_descritivo", "bloqueado": true},
+    {"titulo": "LISTA DE MATERIAIS", "nivel": 3, "documento": "lista_materiais"},
+    {"titulo": "LISTA DE EQUIPAMENTO", "nivel": 3, "documento": "lista_equipamentos"},
+    {"titulo": "FOLHA DE DADOS", "nivel": 3, "documento": "folha_dados"},
+    {"titulo": "DESENHOS DE INSTALAÇÃO", "nivel": 3, "documento": "desenhos_instalacao"},
+    {"titulo": "DIAGRAMA DE REDE", "nivel": 3, "documento": "diagrama_rede"},
+    {"titulo": "MEMORIA DE CÁLCULO – ESTUDO DE CARGA DAS BATERIAS", "nivel": 3, "documento": "memoria_calculo_baterias"},
+    {"titulo": "ISOMETRICO DO SISTEMA DE ASPIRAÇÃO DE AR", "nivel": 3, "documento": "isometrico_aspiracao", "exige_tambem_solucao": "aspiracao", "_nota": "só aparece se o entregável estiver marcado E a solução aspiracao estiver selecionada — qualquer um dos dois ausente remove o subcapítulo."}
+  ],
+
+  "marcadores": {
+    "chuveiros": "\"Módulo de monitoramento de VGA:\" + sub-item, na lista de zonas de detecção separadas (cap. Requisitos de projetos).",
+    "supressao_zona": "\"Módulo de monitoramento de Válvula de Dilúvio:\" + sub-item, e \"Módulo de monitoramento de ECPI;\", na mesma lista (chave usada: supressao).",
+    "duto_zona": "\"Sistema de tratamento de ar (detecção em duto):\" + \"Detectores de duto do sistema de tratamento de ar;\", na mesma lista (chave usada: duto).",
+    "tunel_zona": "\"Túnel de comunicação entre edificações.\", na mesma lista (chave usada: tunel).",
+    "controle_fumaca_zona": "\"Uma zona de detecção deve estar completamente contida dentro de uma única zona de controle de fumaça.\", dentro de Zonas de detecção (núcleo) — a variante dentro do próprio capítulo Controle de fumaça já sai junto quando o capítulo inteiro é removido.",
+    "aspiracao|linear_fumaca": "Parágrafo-ponte sobre tetos altos (>8 m), antes das duas opções abaixo.",
+    "aspiracao_teto_alto": "Bullet \"Detectores de fumaça por aspiração (ver ABNT NBR ISO 7240-20);\", dentro do parágrafo sobre tetos altos (chave: aspiracao).",
+    "linear_fumaca_teto_alto": "Bullet \"Detectores de fumaça do tipo linear...\", mesmo local (chave: linear_fumaca).",
+    "linear_fumaca_desenho": "\"Projetos que indiquem a instalação de detectores lineares de fumaça...\", em DESENHOS DE INSTALAÇÃO.",
+    "chama_desenho": "\"Projetos que indiquem a instalação de detectores de chama...\", em DESENHOS DE INSTALAÇÃO.",
+    "wireless_desenho": "\"Projetos que indiquem a instalação de componentes utilizando caminhos de transmissão por rádio...\", em DESENHOS DE INSTALAÇÃO.",
+    "aspiracao_desenho": "\"Projetos que indiquem a instalação de detectores de fumaça por aspiração...\", em DESENHOS DE INSTALAÇÃO.",
+    "chama_grade_aberta": "\"Onde detectores de chama são utilizados, eles devem ser instalados acima e abaixo do teto de grade aberta.\", em Aplicação em grades abertas de teto (núcleo).",
+    "infra_classe_a|b|x": "Parágrafos \"Classe A:\"/\"Classe X:\"/\"Classe B:\" dentro do resumo de Classificação dos Caminhos de Transmissão no capítulo Equipamento de controle e indicação (cap. 7) — não é o mesmo lugar dos subcapítulos Classe A/B/X/W de INFRAESTRUTURA, que saem por título."
+  }
+}
