@@ -97,13 +97,6 @@ class TestCircuitosSdai(unittest.TestCase):
         }).json()
         self.assertEqual(len(avisadores), 2)
 
-        ce = c.put(f"/api/projetos/{pid}/sdai-circuitos/{did}/causa-efeito", json={
-            "entradas": [{"rotulo_livre": "DF-01"}], "saidas": ["NAC1"], "marcas": {"0,0": True},
-        }).json()
-        self.assertTrue(ce["marcas"]["0,0"])
-        ce_lido = c.get(f"/api/projetos/{pid}/sdai-circuitos/{did}/causa-efeito").json()
-        self.assertEqual(ce_lido["entradas"], [{"dispositivo_id": None, "rotulo_livre": "DF-01"}])
-
         # Remover um circuito via substituição em lote deve apagar seus avisadores também
         # (cascade via ORM, não bulk delete direto — ver nota no router): confere direto no
         # banco que a linha do avisador realmente sumiu, não só que a resposta do PUT veio vazia.
@@ -211,21 +204,118 @@ class TestCircuitosSdai(unittest.TestCase):
         diagrama = c.get(f"/api/projetos/{pid}/sdai-circuitos/{did}").json()
         self.assertIsNone(diagrama["circuitos"][0]["origem_dispositivo_id"])
 
-    def test_causa_efeito_entrada_por_dispositivo_id_round_trip(self):
+    def test_equipamento_conectado_tag_acima_de_12_caracteres_da_422(self):
+        c = self.client
+        pid = self._criar_projeto()["id"]
+        did = self._criar_diagrama(pid)["id"]
+        resp = c.put(f"/api/projetos/{pid}/sdai-circuitos/{did}/dispositivos-slc", json={
+            "dispositivos": [{"laco": 1, "sequencia": 1, "tipo": "MM", "campo_codigo": "X" * 13}],
+        })
+        self.assertEqual(resp.status_code, 422)
+
+    def test_equipamento_conectado_descricao_acima_de_30_caracteres_da_422(self):
+        c = self.client
+        pid = self._criar_projeto()["id"]
+        did = self._criar_diagrama(pid)["id"]
+        resp = c.put(f"/api/projetos/{pid}/sdai-circuitos/{did}/dispositivos-slc", json={
+            "dispositivos": [{"laco": 1, "sequencia": 1, "tipo": "MM", "campo_descricao": "X" * 31}],
+        })
+        self.assertEqual(resp.status_code, 422)
+
+    # ---------------------------------------------------------------- Causa e efeito (item 8:
+    # gerada a partir dos dados - locais/zonas, SLC, circuitos, saídas de módulo - mais a tabela
+    # de regras e os ajustes manuais, que continuam editáveis - ver dados.calcular_causa_efeito).
+
+    def _preparar_causa_efeito(self, c, pid, did):
+        c.put(f"/api/projetos/{pid}/sdai-circuitos/{did}/zonas-alarme", json={
+            "zonas_alarme": [{"codigo": "ZA01", "descricao": "Evacuação geral"}],
+        })
+        c.put(f"/api/projetos/{pid}/sdai-circuitos/{did}/areas", json={
+            "areas": [{"codigo": "A", "linha1": "ÁREA A", "zona_deteccao": "ZD1", "zona_alarme": "ZA01"}],
+        })
+        c.put(f"/api/projetos/{pid}/sdai-circuitos/{did}/dispositivos-slc", json={
+            "dispositivos": [{"laco": 1, "sequencia": 1, "tipo": "DF", "area_codigo": "A"}],
+        })
+        c.put(f"/api/projetos/{pid}/sdai-circuitos/{did}/circuitos", json={
+            "circuitos": [{"nome_circuito": "NAC1", "origem": "NAC1", "funcao": "Evacuação",
+                           "zonas_alarme": ["ZA01"]}],
+        })
+
+    def test_causa_efeito_calculada_a_partir_dos_dados(self):
+        c = self.client
+        pid = self._criar_projeto()["id"]
+        did = self._criar_diagrama(pid)["id"]
+        self._preparar_causa_efeito(c, pid, did)
+
+        ce = c.get(f"/api/projetos/{pid}/sdai-circuitos/{did}/causa-efeito").json()
+        self.assertEqual([e["chave"] for e in ce["entradas"]], ["zona:ZD1"])
+        self.assertEqual(ce["entradas"][0]["evento"], "Alarme")
+        saidas_chave = [s["chave"] for s in ce["saidas"]]
+        self.assertEqual(saidas_chave, ["nac:NAC1", "rele:ALARM", "rele:TROUBLE", "rele:SUPERVISORY"])
+        # zona ZD1 (evento Alarme) aciona Evacuação (NAC1, zona de alarme ZA01 bate) e o relé
+        # ALARM da central (vale pra qualquer zona) - automático, sem override manual.
+        self.assertEqual(ce["marcas"]["0,0"], {"valor": True, "manual": False})
+        self.assertEqual(ce["marcas"]["0,1"], {"valor": True, "manual": False})
+        self.assertNotIn("0,2", ce["marcas"])  # TROUBLE só aciona com evento Falha
+        self.assertEqual(ce["regras"]["Evacuação"], ["Alarme"])  # regra padrão (catalogo.py)
+
+    def test_causa_efeito_regras_editaveis_mudam_a_matriz(self):
+        c = self.client
+        pid = self._criar_projeto()["id"]
+        did = self._criar_diagrama(pid)["id"]
+        self._preparar_causa_efeito(c, pid, did)
+
+        ce = c.put(f"/api/projetos/{pid}/sdai-circuitos/{did}/causa-efeito/regras", json={
+            "regras": {"Evacuação": ["Falha"]},
+        }).json()
+        self.assertEqual(ce["regras"]["Evacuação"], ["Falha"])
+        self.assertNotIn("0,0", ce["marcas"], "zona ZD1 dispara Alarme, não Falha - NAC1 não devia mais marcar")
+        self.assertEqual(ce["marcas"]["0,1"], {"valor": True, "manual": False}, "relé ALARM não mudou de regra")
+
+        ce_de_novo = c.get(f"/api/projetos/{pid}/sdai-circuitos/{did}/causa-efeito").json()
+        self.assertEqual(ce_de_novo["regras"]["Evacuação"], ["Falha"], "regra editada persiste entre chamadas")
+
+    def test_causa_efeito_ajuste_manual_sobrepoe_e_pode_ser_removido(self):
+        c = self.client
+        pid = self._criar_projeto()["id"]
+        did = self._criar_diagrama(pid)["id"]
+        self._preparar_causa_efeito(c, pid, did)
+        c.put(f"/api/projetos/{pid}/sdai-circuitos/{did}/causa-efeito/regras", json={
+            "regras": {"Evacuação": ["Falha"]},
+        })
+
+        ce = c.put(f"/api/projetos/{pid}/sdai-circuitos/{did}/causa-efeito/manual", json={
+            "entrada": "zona:ZD1", "saida": "nac:NAC1", "valor": True,
+        }).json()
+        self.assertEqual(ce["marcas"]["0,0"], {"valor": True, "manual": True})
+
+        ce_removido = c.put(f"/api/projetos/{pid}/sdai-circuitos/{did}/causa-efeito/manual", json={
+            "entrada": "zona:ZD1", "saida": "nac:NAC1", "valor": None,
+        }).json()
+        self.assertNotIn("0,0", ce_removido["marcas"], "removido o ajuste manual, volta a valer o automático")
+
+    def test_saidas_modulo_substituir_e_validacao_de_tipo(self):
         c = self.client
         pid = self._criar_projeto()["id"]
         did = self._criar_diagrama(pid)["id"]
         dispositivos = c.put(f"/api/projetos/{pid}/sdai-circuitos/{did}/dispositivos-slc", json={
-            "dispositivos": [{"laco": 1, "sequencia": 1, "tipo": "DF"}],
+            "dispositivos": [{"laco": 1, "sequencia": 1, "tipo": "DF"}, {"laco": 1, "sequencia": 2, "tipo": "MR"}],
         }).json()
-        det_id = dispositivos[0]["id_interno"]
-        c.put(f"/api/projetos/{pid}/sdai-circuitos/{did}/causa-efeito", json={
-            "entradas": [{"dispositivo_id": det_id, "rotulo_livre": "alarme"}, {"rotulo_livre": "Botoeira manual"}],
-            "saidas": ["NAC1"], "marcas": {"0,0": True},
+        det = next(d for d in dispositivos if d["tipo"] == "DF")
+        mr = next(d for d in dispositivos if d["tipo"] == "MR")
+
+        resp_invalido = c.put(f"/api/projetos/{pid}/sdai-circuitos/{did}/saidas-modulo", json={
+            "saidas_modulo": [{"dispositivo_id": det["id_interno"], "funcao": "Desligar HVAC"}],
         })
-        ce_lido = c.get(f"/api/projetos/{pid}/sdai-circuitos/{did}/causa-efeito").json()
-        self.assertEqual(ce_lido["entradas"][0], {"dispositivo_id": det_id, "rotulo_livre": "alarme"})
-        self.assertEqual(ce_lido["entradas"][1], {"dispositivo_id": None, "rotulo_livre": "Botoeira manual"})
+        self.assertEqual(resp_invalido.status_code, 422, "DF não é MR/MC - não pode ser saída da matriz")
+
+        saidas = c.put(f"/api/projetos/{pid}/sdai-circuitos/{did}/saidas-modulo", json={
+            "saidas_modulo": [{"dispositivo_id": mr["id_interno"], "funcao": "Desligar HVAC",
+                               "zonas_alarme": ["ZA01"]}],
+        }).json()
+        self.assertEqual(len(saidas), 1)
+        self.assertEqual(saidas[0]["tag"], mr["tag"])
+        self.assertEqual(saidas[0]["zonas_alarme"], ["ZA01"])
 
     def test_importar_planilha_resolve_origem_de_modulo_por_id_interno(self):
         c = self.client
@@ -305,7 +395,7 @@ class TestCircuitosSdai(unittest.TestCase):
         self.assertEqual(resultado["erros"], [])
         self.assertTrue(resultado["importado"])
         self.assertEqual(resultado["num_areas"], 3)
-        self.assertEqual(resultado["num_dispositivos_slc"], 33)
+        self.assertEqual(resultado["num_dispositivos_slc"], 36)
         self.assertEqual(resultado["num_avisadores"], 10)
         self.assertEqual(resultado["num_circuitos"], 3)
 
@@ -342,7 +432,7 @@ class TestCircuitosSdai(unittest.TestCase):
         resultado = resp_reimport.json()
         self.assertEqual(resultado["erros"], [])
         self.assertEqual(resultado["num_areas"], 3)
-        self.assertEqual(resultado["num_dispositivos_slc"], 33)
+        self.assertEqual(resultado["num_dispositivos_slc"], 36)
         self.assertEqual(resultado["num_avisadores"], 10)
         self.assertEqual(resultado["num_circuitos"], 3)
 

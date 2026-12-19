@@ -46,11 +46,20 @@ class SubstituirListaRevisoes(BaseModel):
     revisoes: list[SdaiRevisaoIn] = Field(default_factory=list)
 
 
-# --------------------------------------------------------------------------- Área
+# --------------------------------------------------------------------------- Local (era "Área")
 class SdaiAreaIn(BaseModel):
+    """Local de instalação (nome interno `SdaiArea`/`sdai_areas` mantido por compatibilidade —
+    renomear a tabela trocaria uma FK referenciada por circuitos/dispositivos/avisadores pelo
+    código; só o rótulo visível virou "Local"). `zona_deteccao`/`zona_alarme` são códigos livres
+    que agrupam locais — ver app/sdai_diagrama/normas.py pros limites validados sobre eles."""
     codigo: str
     linha1: str = ""
     linha2: str = ""
+    pavimento: str = ""
+    area_m2: Optional[float] = None
+    maior_dimensao_m: Optional[float] = None
+    zona_deteccao: str = ""
+    zona_alarme: str = ""
     ordem: int = 0
 
 
@@ -61,6 +70,22 @@ class SdaiAreaOut(SdaiAreaIn):
 
 class SubstituirListaAreas(BaseModel):
     areas: list[SdaiAreaIn] = Field(default_factory=list)
+
+
+# --------------------------------------------------------------------------- Zona de alarme
+class SdaiZonaAlarmeIn(BaseModel):
+    codigo: str
+    descricao: str = ""
+    ordem: int = 0
+
+
+class SdaiZonaAlarmeOut(SdaiZonaAlarmeIn):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+
+
+class SubstituirListaZonasAlarme(BaseModel):
+    zonas_alarme: list[SdaiZonaAlarmeIn] = Field(default_factory=list)
 
 
 # --------------------------------------------------------------------------- Laço (config elétrica)
@@ -96,11 +121,26 @@ class SdaiSlcDispositivoIn(BaseModel):
     tag: str = ""
     area_codigo: str = ""
     modelo: str = ""
-    campo_codigo: str = ""
-    campo_descricao: str = ""
+    campo_codigo: str = ""  # "Equipamento conectado - TAG": opcional, texto livre, até 12 caracteres
+    campo_descricao: str = ""  # "Equipamento conectado - Descrição": opcional, até 30 caracteres
+    evento: str = ""  # só MM (item 8): Alarme/Supervisão/Falha/Disparo (supressão)/Pré-alarme; vazio = Alarme
     ramal: str = "principal"
     distancia_anterior_m: float = 0.0
     ordem: int = 0
+
+    @field_validator("campo_codigo")
+    @classmethod
+    def _tag_equipamento_ate_12_caracteres(cls, v):
+        if len(v) > 12:
+            raise ValueError(f"TAG do equipamento conectado '{v}': máximo 12 caracteres.")
+        return v
+
+    @field_validator("campo_descricao")
+    @classmethod
+    def _descricao_equipamento_ate_30_caracteres(cls, v):
+        if len(v) > 30:
+            raise ValueError(f"Descrição do equipamento conectado '{v}': máximo 30 caracteres.")
+        return v
 
 
 class SdaiSlcDispositivoOut(SdaiSlcDispositivoIn):
@@ -146,7 +186,18 @@ class SdaiCircuitoIn(BaseModel):
     queda_admissivel_pct: float = 10.0
     corrente_max_central_a: Optional[float] = 1.5
     resistencia_max_central_ohm: Optional[float] = 20.0
+    funcao: str = ""  # saída da matriz de causa e efeito (item 8): ver catalogo.FUNCOES_NAC
+    zonas_alarme: list[str] = Field(default_factory=list)  # guardado como string "A,B" no banco (ver router)
     ordem: int = 0
+
+    @field_validator("zonas_alarme", mode="before")
+    @classmethod
+    def _zonas_alarme_lista(cls, v):
+        """Aceita tanto a lista (corpo JSON de entrada) quanto a string "A,B" vinda direto da
+        coluna do banco (serialização automática de `diagrama.circuitos` por `from_attributes`)."""
+        if isinstance(v, str):
+            return [z.strip() for z in v.split(",") if z.strip()]
+        return v
 
 
 class SdaiCircuitoOut(SdaiCircuitoIn):
@@ -157,6 +208,31 @@ class SdaiCircuitoOut(SdaiCircuitoIn):
 
 class SubstituirListaCircuitos(BaseModel):
     circuitos: list[SdaiCircuitoIn] = Field(default_factory=list)
+
+
+# --------------------------------------------------------------------------- Saída de módulo (MR/MC, item 8)
+class SdaiSaidaModuloIn(BaseModel):
+    dispositivo_id: str  # id_interno de um MR/MC do laço
+    funcao: str = ""  # ver catalogo.FUNCOES_MODULO
+    zonas_alarme: list[str] = Field(default_factory=list)
+    ordem: int = 0
+
+    @field_validator("zonas_alarme", mode="before")
+    @classmethod
+    def _zonas_alarme_lista(cls, v):
+        if isinstance(v, str):
+            return [z.strip() for z in v.split(",") if z.strip()]
+        return v
+
+
+class SdaiSaidaModuloOut(SdaiSaidaModuloIn):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    tag: str = ""  # tag ATUAL do dispositivo (resolvida no router, não guardada)
+
+
+class SubstituirListaSaidasModulo(BaseModel):
+    saidas_modulo: list[SdaiSaidaModuloIn] = Field(default_factory=list)
 
 
 # --------------------------------------------------------------------------- Diagrama (com coleções aninhadas)
@@ -171,34 +247,52 @@ class SdaiDiagramaOut(SdaiDiagramaIn):
     projeto_id: int
     revisoes: list[SdaiRevisaoOut] = []
     areas: list[SdaiAreaOut] = []
+    zonas_alarme: list[SdaiZonaAlarmeOut] = []
     lacos: list[SdaiLacoConfigOut] = []
     dispositivos_slc: list[SdaiSlcDispositivoOut] = []
     circuitos: list[SdaiCircuitoOut] = []
+    saidas_modulo: list[SdaiSaidaModuloOut] = []
 
 
-# --------------------------------------------------------------------------- Causa e efeito
-class EntradaCausaEfeito(BaseModel):
-    """Uma linha (entrada) da matriz. `dispositivo_id` é o `id_interno` de um SdaiSlcDispositivo
-    quando a entrada referencia um dispositivo do laço (a tela mostra a tag ATUAL, resolvida a
-    partir deste id — nunca guardar a tag aqui, que muda quando o endereço é recalculado);
-    `rotulo_livre` é o texto da entrada (complementa a tag do dispositivo, ou é a entrada inteira
-    quando não há dispositivo associado, ex. "Botoeira de alarme manual")."""
-    dispositivo_id: Optional[str] = None
-    rotulo_livre: str = ""
+# --------------------------------------------------------------------------- Causa e efeito (item 8)
+# Não é mais editada livremente - GERADA a partir do resto do diagrama (locais/zonas, SLC,
+# circuitos, SdaiSaidaModulo) + a tabela de regras e os ajustes manuais (únicas partes
+# editáveis, guardadas em SdaiCausaEfeito.dados - ver routers/sdai_circuitos.calcular_causa_efeito,
+# que reaproveita app.sdai_diagrama.dados._calcular_causa_efeito pra não duplicar a lógica).
+class EntradaMatrizOut(BaseModel):
+    chave: str
+    rotulo: str
+    evento: str
+    zona_alarme: str
 
 
-class CausaEfeitoDados(BaseModel):
-    entradas: list[EntradaCausaEfeito] = Field(default_factory=list)
-    saidas: list[str] = Field(default_factory=list)
-    marcas: dict[str, bool] = Field(default_factory=dict)   # chave "i,j" (índice da entrada, índice da saída)
+class SaidaMatrizOut(BaseModel):
+    chave: str
+    rotulo: str
+    funcao: str
+    zonas_alarme: Optional[list[str]] = None  # None = relé fixo da central, vale pra qualquer zona
 
-    @field_validator("entradas", mode="before")
-    @classmethod
-    def _aceitar_entradas_antigas_em_texto(cls, v):
-        """Compatibilidade com dados gravados antes desta mudança (`entradas` era list[str])."""
-        if not isinstance(v, list):
-            return v
-        return [{"dispositivo_id": None, "rotulo_livre": item} if isinstance(item, str) else item for item in v]
+
+class CelulaMatrizOut(BaseModel):
+    valor: bool
+    manual: bool
+
+
+class MatrizCausaEfeitoOut(BaseModel):
+    entradas: list[EntradaMatrizOut] = Field(default_factory=list)
+    saidas: list[SaidaMatrizOut] = Field(default_factory=list)
+    marcas: dict[str, CelulaMatrizOut] = Field(default_factory=dict)  # chave "i,j"
+    regras: dict[str, list[str]] = Field(default_factory=dict)  # função -> eventos que acionam (tabela editável)
+
+
+class SalvarRegrasCausaEfeito(BaseModel):
+    regras: dict[str, list[str]] = Field(default_factory=dict)
+
+
+class AjustarManualCausaEfeito(BaseModel):
+    entrada: str  # chave da entrada (ex. "mm:L1MM005")
+    saida: str  # chave da saída (ex. "nac:NAC1")
+    valor: Optional[bool] = None  # None = remove o ajuste manual, volta a valer o automático
 
 
 # --------------------------------------------------------------------------- Importação/exportação de planilha

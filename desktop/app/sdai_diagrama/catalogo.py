@@ -23,11 +23,59 @@ BORNES_TXT = {
     "AV": "Bornes + / - conforme instrução do fabricante (não constam nos manuais fornecidos).",
 }
 
-# bornes de campo dos módulos (posição x relativa, nome) e nota no equipamento de campo
+# bornes de campo dos módulos (posição x relativa, nome) — bornes físicos do módulo, sempre
+# desenhados; o que está (ou não) ligado neles é outro assunto (ver desenho.simbolo_* e
+# gerador.Gerador.item, "equipamento conectado").
 CAMPO_BORNES = {"MM": [(2.6, "T7"), (5.2, "T6")], "MR": [(2.6, "T10"), (5.2, "T8")], "MC": [(2.6, "T6"), (5.2, "T7")]}
-CAMPO_NOTA = {"MM": "ELR 47k", "MR": "C / NA", "MC": ""}
 
 ELR_MODULO = "ELR 47 kΩ"
+
+# ---------------------------------------------------------------- causa e efeito (item 8)
+# Eventos possíveis de um módulo de monitoração (MM); DF/DT/AM só têm "Alarme" (fixo, não
+# escolhível - por isso não entram nesta lista).
+EVENTOS_MM = ["Alarme", "Supervisão", "Falha", "Disparo (supressão)", "Pré-alarme"]
+EVENTO_PADRAO_MM = "Alarme"
+
+# Funções de saída por tipo: NAC (circuito) ou MR/MC usado como saída configurável.
+FUNCOES_NAC = ["Evacuação", "Alerta", "Abandono de supressão"]
+FUNCOES_MODULO = ["Desligar HVAC", "Fechar damper", "Liberar portas", "Liberar agente",
+                  "Parar elevador", "Partir bomba", "Outra"]
+
+# Relés fixos da central (saídas implícitas, sempre presentes, função não configurável,
+# valem pra todas as zonas de alarme - são supervisório/geral do prédio, não de uma zona só).
+RELES_CENTRAL_FUNCAO = {"ALARM": "Alarme geral", "TROUBLE": "Falha", "SUPERVISORY": "Supervisão"}
+
+# Regras padrão função -> eventos que a acionam (tabela editável pelo usuário - isto é só o
+# valor inicial/sugerido). Fontes literais do pedido do Rafael: "Evacuação <- Alarme" e
+# "Liberar agente <- Disparo". [ATENÇÃO] "Disparo (supressão)" é descrito como o evento de um
+# MM que CONFIRMA que o agente já foi liberado (ex. pressostato) - usá-lo como gatilho de
+# "Liberar agente" (a própria função que libera o agente) é circular à primeira vista. Mantido
+# exatamente como pedido (não "corrigido" por conta própria) - conferir com o Rafael se a
+# intenção era outro evento (ex. "Alarme" de um detector de sala de supressão).
+REGRAS_CAUSA_EFEITO_PADRAO = {
+    "Evacuação": ["Alarme"],
+    "Alerta": ["Pré-alarme", "Supervisão"],
+    "Abandono de supressão": ["Disparo (supressão)"],
+    "Desligar HVAC": ["Alarme"],
+    "Fechar damper": ["Alarme"],
+    "Liberar portas": ["Alarme"],
+    "Liberar agente": ["Disparo (supressão)"],
+    "Parar elevador": ["Alarme"],
+    "Partir bomba": ["Alarme"],
+    "Outra": [],
+    "Alarme geral": ["Alarme"],
+    "Falha": ["Falha"],
+    "Supervisão": ["Supervisão"],
+}
+
+# Modelos sem bornes físicos — fiação por rabichos coloridos (manual SLC 51253PO, fig. 6.3).
+# Estrutura ADITIVA: só modelos aqui usam o desenho por fio (desenho.d_caixa_fios); qualquer
+# outro modelo (inclusive outros MM) continua no desenho por borne de sempre (d_caixa).
+# Cada ponto: (nome do rabicho, cor ACI, função). Cores dadas pelo Rafael: VM=1 (vermelho),
+# PT=7 (preto), VI=6 (magenta — substitui violeta, não há ACI violeta padrão), AM=2 (amarelo).
+MODELOS_FIO = {
+    "FMM-101": [("VM", 1, "SLC+"), ("PT", 7, "SLC-"), ("VI", 6, "IDC+"), ("AM", 2, "IDC-")],
+}
 
 # ---------------------------------------------------------------- perfis de central
 PERFIS = {

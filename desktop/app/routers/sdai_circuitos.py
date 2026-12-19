@@ -29,7 +29,7 @@ from ..sdai_diagrama import gerar_projeto
 from ..sdai_circuitos import schemas
 from ..sdai_circuitos.modelos import (
     SdaiArea, SdaiAvisador, SdaiCausaEfeito, SdaiCircuito, SdaiDiagrama, SdaiLacoConfig,
-    SdaiRevisao, SdaiSlcDispositivo,
+    SdaiRevisao, SdaiSaidaModulo, SdaiSlcDispositivo, SdaiZonaAlarme,
 )
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -58,6 +58,7 @@ def _get_diagrama(db, projeto_id, diagrama_id) -> SdaiDiagrama:
         db.query(SdaiDiagrama)
         .options(
             joinedload(SdaiDiagrama.revisoes), joinedload(SdaiDiagrama.areas),
+            joinedload(SdaiDiagrama.zonas_alarme),
             joinedload(SdaiDiagrama.lacos), joinedload(SdaiDiagrama.dispositivos_slc),
             joinedload(SdaiDiagrama.circuitos).joinedload(SdaiCircuito.avisadores),
             joinedload(SdaiDiagrama.causa_efeito),
@@ -84,27 +85,76 @@ def _tab_resistividade_dict(db: Session) -> list[dict]:
             for r in db.query(models.TabResistividadeCondutor).all()]
 
 
-def _causa_efeito_dados(diagrama: SdaiDiagrama) -> dict:
+def _blob_causa_efeito(diagrama: SdaiDiagrama) -> dict:
+    """Parte editável da causa e efeito (item 8): tabela de regras função->eventos e os ajustes
+    manuais por célula — ver `SdaiCausaEfeito` (docstring) pro formato exato do JSON guardado."""
     if not diagrama.causa_efeito:
-        return {"entradas": [], "saidas": [], "marcas": {}}
+        return {}
     try:
-        return json.loads(diagrama.causa_efeito.dados or "{}") or {"entradas": [], "saidas": [], "marcas": {}}
+        return json.loads(diagrama.causa_efeito.dados or "{}") or {}
     except json.JSONDecodeError:
-        return {"entradas": [], "saidas": [], "marcas": {}}
+        return {}
 
 
-def _causa_efeito_obj(diagrama: SdaiDiagrama) -> schemas.CausaEfeitoDados:
-    return schemas.CausaEfeitoDados(**_causa_efeito_dados(diagrama))
+def _salvar_blob_causa_efeito(db: Session, diagrama: SdaiDiagrama, blob: dict) -> None:
+    conteudo = json.dumps(blob, ensure_ascii=False)
+    if diagrama.causa_efeito:
+        diagrama.causa_efeito.dados = conteudo
+    else:
+        db.add(SdaiCausaEfeito(diagrama_id=diagrama.id, dados=conteudo))
+    db.commit()
 
 
-def _texto_entrada_ce(entrada: schemas.EntradaCausaEfeito, por_id_interno: dict) -> str:
-    """Resolve uma entrada da matriz de causa e efeito pro texto plano que a planilha/o gerador
-    de diagrama esperam: tag ATUAL do dispositivo (nunca a tag congelada em algum momento) mais o
-    rótulo livre, ou só o rótulo livre quando a entrada não referencia um dispositivo."""
-    disp = por_id_interno.get(entrada.dispositivo_id) if entrada.dispositivo_id else None
-    if disp and entrada.rotulo_livre:
-        return f"{disp.tag} - {entrada.rotulo_livre}"
-    return disp.tag if disp else entrada.rotulo_livre
+def _dados_para_causa_efeito(diagrama: SdaiDiagrama) -> tuple[dict, list]:
+    """Monta o `d` e o `validos` no formato que `sdai_dados.calcular_causa_efeito` espera, a
+    partir dos objetos ORM do diagrama — reaproveita a função já testada do pacote standalone
+    `sdai_diagrama` em vez de duplicar a lógica da matriz (regra do ponytail: nada de reimplementar
+    o que já existe)."""
+    por_id_interno = {d.id_interno: d for d in diagrama.dispositivos_slc}
+    blob = _blob_causa_efeito(diagrama)
+    regras_salvas = blob.get("regras") or {}
+    regras_ce = {f: set(regras_salvas.get(f, evs)) for f, evs in sdai_catalogo.REGRAS_CAUSA_EFEITO_PADRAO.items()}
+    manual_ce = {}
+    for chave, valor in (blob.get("manual") or {}).items():
+        entrada, _, saida = chave.partition("|")
+        manual_ce[(entrada, saida)] = bool(valor)
+
+    d = {
+        "locais": {a.codigo: {"zona_deteccao": a.zona_deteccao or "", "zona_alarme": a.zona_alarme or "",
+                               "area_m2": a.area_m2, "maior_dimensao_m": a.maior_dimensao_m,
+                               "pavimento": a.pavimento or ""} for a in diagrama.areas},
+        "zonas_alarme": {z.codigo: z.descricao for z in diagrama.zonas_alarme},
+        "circuitos": [{"linha": c.id, "circuito": c.nome_circuito, "funcao": c.funcao or "",
+                       "zonas_alarme": [z.strip() for z in (c.zonas_alarme or "").split(",") if z.strip()]}
+                      for c in diagrama.circuitos],
+        "saidas_modulo": [{"linha": sm.id,
+                           "tag": por_id_interno[sm.dispositivo_id].tag if sm.dispositivo_id in por_id_interno
+                                  else sm.dispositivo_id,
+                           "funcao": sm.funcao or "",
+                           "zonas_alarme": [z.strip() for z in (sm.zonas_alarme or "").split(",") if z.strip()]}
+                          for sm in diagrama.saidas_modulo],
+        "regras_ce": regras_ce,
+        "manual_ce": manual_ce,
+    }
+    validos = sorted(
+        ({"linha": x.id, "laco": x.laco, "tipo": x.tipo, "tag": x.tag, "tag_informada": "",
+          "local": x.area_codigo, "campo_cod": x.campo_codigo, "campo_desc": x.campo_descricao,
+          "evento": x.evento or ""} for x in diagrama.dispositivos_slc if x.tipo != "AV"),
+        key=lambda x: (x["laco"], x["tag"]))
+    return d, validos
+
+
+def _matriz_causa_efeito(diagrama: SdaiDiagrama) -> schemas.MatrizCausaEfeitoOut:
+    d, validos = _dados_para_causa_efeito(diagrama)
+    erros, avisos = [], []
+    sdai_dados.calcular_causa_efeito(d, validos, erros, avisos)
+    if erros:
+        raise HTTPException(422, "; ".join(erros))
+    ce = d["ce"]
+    marcas = {f"{i},{j}": {"valor": m["valor"], "manual": m["manual"]} for (i, j), m in ce["marcas"].items()}
+    regras_out = {f: sorted(evs) for f, evs in d["regras_ce"].items()}
+    return schemas.MatrizCausaEfeitoOut(entradas=ce["entradas"], saidas=ce["saidas"], marcas=marcas,
+                                         regras=regras_out)
 
 
 def _perfil_endereco(diagrama: SdaiDiagrama) -> dict:
@@ -172,7 +222,11 @@ def duplicar_diagrama(projeto_id: int, diagrama_id: int, payload: schemas.Duplic
     db.add(novo)
     db.flush()
     for a in diagrama.areas:
-        db.add(SdaiArea(diagrama_id=novo.id, codigo=a.codigo, linha1=a.linha1, linha2=a.linha2, ordem=a.ordem))
+        db.add(SdaiArea(diagrama_id=novo.id, codigo=a.codigo, linha1=a.linha1, linha2=a.linha2,
+                        pavimento=a.pavimento, area_m2=a.area_m2, maior_dimensao_m=a.maior_dimensao_m,
+                        zona_deteccao=a.zona_deteccao, zona_alarme=a.zona_alarme, ordem=a.ordem))
+    for z in diagrama.zonas_alarme:
+        db.add(SdaiZonaAlarme(diagrama_id=novo.id, codigo=z.codigo, descricao=z.descricao, ordem=z.ordem))
     for lc in diagrama.lacos:
         db.add(SdaiLacoConfig(diagrama_id=novo.id, laco=lc.laco, tag_painel=lc.tag_painel, classe=lc.classe,
                                secao_mm2=lc.secao_mm2, distancia_retorno_m=lc.distancia_retorno_m,
@@ -188,14 +242,16 @@ def duplicar_diagrama(projeto_id: int, diagrama_id: int, payload: schemas.Duplic
                                    sequencia=d.sequencia, tipo=d.tipo, numero_endereco=d.numero_endereco,
                                    endereco_fixado=d.endereco_fixado, tag=d.tag, area_codigo=d.area_codigo,
                                    modelo=d.modelo, campo_codigo=d.campo_codigo, campo_descricao=d.campo_descricao,
-                                   ramal=d.ramal, distancia_anterior_m=d.distancia_anterior_m, ordem=d.ordem))
+                                   evento=d.evento, ramal=d.ramal, distancia_anterior_m=d.distancia_anterior_m,
+                                   ordem=d.ordem))
     for c in diagrama.circuitos:
         novo_c = SdaiCircuito(diagrama_id=novo.id, nome_circuito=c.nome_circuito, origem=c.origem,
                                origem_dispositivo_id=mapa_id_interno.get(c.origem_dispositivo_id),
                                area_codigo=c.area_codigo, elr=c.elr, classe=c.classe, secao_mm2=c.secao_mm2,
                                tensao_nominal_v=c.tensao_nominal_v, queda_admissivel_pct=c.queda_admissivel_pct,
                                corrente_max_central_a=c.corrente_max_central_a,
-                               resistencia_max_central_ohm=c.resistencia_max_central_ohm, ordem=c.ordem)
+                               resistencia_max_central_ohm=c.resistencia_max_central_ohm,
+                               funcao=c.funcao, zonas_alarme=c.zonas_alarme, ordem=c.ordem)
         db.add(novo_c)
         db.flush()
         for av in c.avisadores:
@@ -203,13 +259,14 @@ def duplicar_diagrama(projeto_id: int, diagrama_id: int, payload: schemas.Duplic
                                  modelo=av.modelo, distancia_anterior_m=av.distancia_anterior_m,
                                  corrente_alarme_a=av.corrente_alarme_a,
                                  tensao_minima_dispositivo_v=av.tensao_minima_dispositivo_v))
+    for sm in diagrama.saidas_modulo:
+        if sm.dispositivo_id in mapa_id_interno:
+            db.add(SdaiSaidaModulo(diagrama_id=novo.id, dispositivo_id=mapa_id_interno[sm.dispositivo_id],
+                                    funcao=sm.funcao, zonas_alarme=sm.zonas_alarme, ordem=sm.ordem))
     if diagrama.causa_efeito:
-        # as entradas podem referenciar dispositivo_id (id_interno) - remapear pros novos ids também.
-        dados_ce = _causa_efeito_dados(diagrama)
-        for entrada in dados_ce.get("entradas", []):
-            if isinstance(entrada, dict) and entrada.get("dispositivo_id") in mapa_id_interno:
-                entrada["dispositivo_id"] = mapa_id_interno[entrada["dispositivo_id"]]
-        db.add(SdaiCausaEfeito(diagrama_id=novo.id, dados=json.dumps(dados_ce, ensure_ascii=False)))
+        # regras/manual (item 8) não referenciam id_interno (as chaves são zona:/mm:/nac:/mod:/rele:,
+        # resolvidas pela TAG atual - ver calcular_causa_efeito) - copiar o blob como está.
+        db.add(SdaiCausaEfeito(diagrama_id=novo.id, dados=diagrama.causa_efeito.dados))
     db.commit()
     db.refresh(novo)
     return novo
@@ -243,6 +300,21 @@ def substituir_areas(projeto_id: int, diagrama_id: int, payload: schemas.Substit
     db.commit()
     db.refresh(diagrama)
     return diagrama.areas
+
+
+@router.put("/api/projetos/{projeto_id}/sdai-circuitos/{diagrama_id}/zonas-alarme",
+            response_model=list[schemas.SdaiZonaAlarmeOut])
+def substituir_zonas_alarme(projeto_id: int, diagrama_id: int, payload: schemas.SubstituirListaZonasAlarme,
+                             db: Session = Depends(get_db)):
+    diagrama = _get_diagrama(db, projeto_id, diagrama_id)
+    db.query(SdaiZonaAlarme).filter(SdaiZonaAlarme.diagrama_id == diagrama_id).delete()
+    for i, item in enumerate(payload.zonas_alarme):
+        dados = item.model_dump()
+        dados["ordem"] = i
+        db.add(SdaiZonaAlarme(diagrama_id=diagrama_id, **dados))
+    db.commit()
+    db.refresh(diagrama)
+    return diagrama.zonas_alarme
 
 
 @router.put("/api/projetos/{projeto_id}/sdai-circuitos/{diagrama_id}/lacos", response_model=list[schemas.SdaiLacoConfigOut])
@@ -292,6 +364,7 @@ def substituir_dispositivos_slc(projeto_id: int, diagrama_id: int, payload: sche
         obj.endereco_fixado = item.endereco_fixado
         obj.area_codigo, obj.modelo = item.area_codigo, item.modelo
         obj.campo_codigo, obj.campo_descricao = item.campo_codigo, item.campo_descricao
+        obj.evento = item.evento
         obj.ramal, obj.distancia_anterior_m = item.ramal, item.distancia_anterior_m
         obj.ordem = i
         salvos.append(obj)
@@ -334,6 +407,7 @@ def substituir_circuitos(projeto_id: int, diagrama_id: int, payload: schemas.Sub
     for i, item in enumerate(payload.circuitos):
         dados = item.model_dump()
         dados["ordem"] = i
+        dados["zonas_alarme"] = ",".join(dados["zonas_alarme"])  # lista (schema) -> string (coluna)
         # origem de NAC de módulo é sempre a tag ATUAL do dispositivo referenciado, nunca o que
         # a tela mandou em "origem" (que pode estar com a tag antiga, de antes de um recálculo).
         if dados.get("origem_dispositivo_id"):
@@ -376,22 +450,68 @@ def substituir_avisadores(projeto_id: int, diagrama_id: int, circuito_id: int,
     return circuito.avisadores
 
 
-@router.get("/api/projetos/{projeto_id}/sdai-circuitos/{diagrama_id}/causa-efeito", response_model=schemas.CausaEfeitoDados)
+@router.put("/api/projetos/{projeto_id}/sdai-circuitos/{diagrama_id}/saidas-modulo",
+            response_model=list[schemas.SdaiSaidaModuloOut])
+def substituir_saidas_modulo(projeto_id: int, diagrama_id: int, payload: schemas.SubstituirListaSaidasModulo,
+                              db: Session = Depends(get_db)):
+    """Substitui a lista de MR/MC usados como saída própria da matriz de causa e efeito (item 8)
+    — mesmo padrão de `substituir_areas`/`substituir_zonas_alarme` (delete + recria em lote)."""
+    diagrama = _get_diagrama(db, projeto_id, diagrama_id)
+    por_id_interno = {d.id_interno: d for d in diagrama.dispositivos_slc}
+    db.query(SdaiSaidaModulo).filter(SdaiSaidaModulo.diagrama_id == diagrama_id).delete()
+    db.flush()
+    salvos = []
+    for i, item in enumerate(payload.saidas_modulo):
+        mod = por_id_interno.get(item.dispositivo_id)
+        if not mod:
+            raise HTTPException(422, f"Saída de módulo: dispositivo '{item.dispositivo_id}' não existe "
+                                      f"neste diagrama.")
+        if mod.tipo not in ("MR", "MC"):
+            raise HTTPException(422, f"Saída de módulo: {mod.tag} é {mod.tipo}; só MR/MC pode ser usado "
+                                      f"como saída da matriz de causa e efeito.")
+        obj = SdaiSaidaModulo(diagrama_id=diagrama_id, dispositivo_id=item.dispositivo_id,
+                               funcao=item.funcao, zonas_alarme=",".join(item.zonas_alarme), ordem=i)
+        db.add(obj)
+        salvos.append((obj, mod.tag))
+    db.commit()
+    return [schemas.SdaiSaidaModuloOut(id=obj.id, dispositivo_id=obj.dispositivo_id, funcao=obj.funcao,
+                                        zonas_alarme=item.zonas_alarme, ordem=obj.ordem, tag=tag)
+            for (obj, tag), item in zip(salvos, payload.saidas_modulo)]
+
+
+@router.get("/api/projetos/{projeto_id}/sdai-circuitos/{diagrama_id}/causa-efeito",
+            response_model=schemas.MatrizCausaEfeitoOut)
 def obter_causa_efeito(projeto_id: int, diagrama_id: int, db: Session = Depends(get_db)):
     diagrama = _get_diagrama(db, projeto_id, diagrama_id)
-    return _causa_efeito_obj(diagrama)
+    return _matriz_causa_efeito(diagrama)
 
 
-@router.put("/api/projetos/{projeto_id}/sdai-circuitos/{diagrama_id}/causa-efeito", response_model=schemas.CausaEfeitoDados)
-def salvar_causa_efeito(projeto_id: int, diagrama_id: int, payload: schemas.CausaEfeitoDados, db: Session = Depends(get_db)):
+@router.put("/api/projetos/{projeto_id}/sdai-circuitos/{diagrama_id}/causa-efeito/regras",
+            response_model=schemas.MatrizCausaEfeitoOut)
+def salvar_regras_causa_efeito(projeto_id: int, diagrama_id: int, payload: schemas.SalvarRegrasCausaEfeito,
+                                db: Session = Depends(get_db)):
     diagrama = _get_diagrama(db, projeto_id, diagrama_id)
-    conteudo = payload.model_dump_json()
-    if diagrama.causa_efeito:
-        diagrama.causa_efeito.dados = conteudo
+    blob = _blob_causa_efeito(diagrama)
+    blob["regras"] = payload.regras
+    _salvar_blob_causa_efeito(db, diagrama, blob)
+    return _matriz_causa_efeito(diagrama)
+
+
+@router.put("/api/projetos/{projeto_id}/sdai-circuitos/{diagrama_id}/causa-efeito/manual",
+            response_model=schemas.MatrizCausaEfeitoOut)
+def ajustar_manual_causa_efeito(projeto_id: int, diagrama_id: int, payload: schemas.AjustarManualCausaEfeito,
+                                 db: Session = Depends(get_db)):
+    diagrama = _get_diagrama(db, projeto_id, diagrama_id)
+    blob = _blob_causa_efeito(diagrama)
+    manual = blob.get("manual") or {}
+    chave = f"{payload.entrada}|{payload.saida}"
+    if payload.valor is None:
+        manual.pop(chave, None)
     else:
-        db.add(SdaiCausaEfeito(diagrama_id=diagrama_id, dados=conteudo))
-    db.commit()
-    return payload
+        manual[chave] = payload.valor
+    blob["manual"] = manual
+    _salvar_blob_causa_efeito(db, diagrama, blob)
+    return _matriz_causa_efeito(diagrama)
 
 
 # ---------------------------------------------------------------------------
@@ -485,39 +605,59 @@ def _construir_planilha(diagrama: SdaiDiagrama) -> openpyxl.Workbook:
     for r in sorted(diagrama.revisoes, key=lambda r: r.ordem):
         ws.append([r.rev, r.te, r.descricao, r.des, r.proj, r.ver, r.apr, r.data])
 
-    ws = wb.create_sheet("Areas")
-    ws.append(["Código", "Linha 1", "Linha 2"])
+    ws = wb.create_sheet("Locais")
+    ws.append(["Código", "Linha 1", "Linha 2", "Pavimento", "Área (m²)", "Maior dimensão (m)",
+               "Zona de detecção", "Zona de alarme"])
     for a in sorted(diagrama.areas, key=lambda a: a.ordem):
-        ws.append([a.codigo, a.linha1, a.linha2])
+        ws.append([a.codigo, a.linha1, a.linha2, a.pavimento, a.area_m2, a.maior_dimensao_m,
+                   a.zona_deteccao, a.zona_alarme])
+
+    ws = wb.create_sheet("ZonasAlarme")
+    ws.append(["Código", "Descrição"])
+    for z in sorted(diagrama.zonas_alarme, key=lambda z: z.ordem):
+        ws.append([z.codigo, z.descricao])
 
     ws = wb.create_sheet("SLC")
-    ws.append(["Laço", "Sequência no cabo", "Tipo", "Endereço (nº)", "Tag", "Área", "Modelo",
-               "Equip. campo código", "Equip. campo descrição", "Endereço fixado?"])
+    ws.append(["Laço", "Sequência no cabo", "Tipo", "Endereço (nº)", "Tag", "Local", "Modelo",
+               "Equipamento conectado - TAG", "Equipamento conectado - Descrição", "Endereço fixado?",
+               "Evento (MM)"])
     for d in sorted(diagrama.dispositivos_slc, key=lambda d: d.ordem):
         ws.append([d.laco, d.sequencia, d.tipo, d.numero_endereco, d.tag, d.area_codigo, d.modelo,
-                   d.campo_codigo, d.campo_descricao, "SIM" if d.endereco_fixado else ""])
+                   d.campo_codigo, d.campo_descricao, "SIM" if d.endereco_fixado else "", d.evento])
 
     por_id_interno = {d.id_interno: d for d in diagrama.dispositivos_slc}
     ws = wb.create_sheet("Circuitos")
-    ws.append(["Circuito", "Origem", "Área", "ELR"])
+    ws.append(["Circuito", "Origem", "Local", "ELR", "Função", "Zonas de alarme"])
     for c in sorted(diagrama.circuitos, key=lambda c: c.ordem):
         mod = por_id_interno.get(c.origem_dispositivo_id) if c.origem_dispositivo_id else None
-        ws.append([c.nome_circuito, mod.tag if mod else c.origem, c.area_codigo, c.elr])
+        ws.append([c.nome_circuito, mod.tag if mod else c.origem, c.area_codigo, c.elr, c.funcao, c.zonas_alarme])
 
     ws = wb.create_sheet("Avisadores")
-    ws.append(["Circuito", "Sequência", "Tag", "Área", "Modelo"])
+    ws.append(["Circuito", "Sequência", "Tag", "Local", "Modelo"])
     for c in sorted(diagrama.circuitos, key=lambda c: c.ordem):
         for av in sorted(c.avisadores, key=lambda a: a.sequencia):
             ws.append([c.nome_circuito, av.sequencia, av.tag, av.area_codigo, av.modelo])
 
-    ce = _causa_efeito_obj(diagrama)
-    ws = wb.create_sheet("CausaEfeito")
-    ws.append([""] + ce.saidas)
-    for i, entrada in enumerate(ce.entradas):
-        linha = [_texto_entrada_ce(entrada, por_id_interno)]
-        for j in range(len(ce.saidas)):
-            linha.append("X" if ce.marcas.get(f"{i},{j}") else "")
-        ws.append(linha)
+    ws = wb.create_sheet("SaidasModulo")
+    ws.append(["Tag", "Função", "Zonas de alarme"])
+    for sm in sorted(diagrama.saidas_modulo, key=lambda sm: sm.ordem):
+        mod = por_id_interno.get(sm.dispositivo_id)
+        ws.append([mod.tag if mod else sm.dispositivo_id, sm.funcao, sm.zonas_alarme])
+
+    blob = _blob_causa_efeito(diagrama)
+    regras_salvas = blob.get("regras") or {}
+    eventos_padrao = sorted({ev for evs in sdai_catalogo.REGRAS_CAUSA_EFEITO_PADRAO.values() for ev in evs})
+    ws = wb.create_sheet("RegrasCausaEfeito")
+    ws.append(["Função"] + eventos_padrao)
+    for funcao, eventos_padrao_funcao in sdai_catalogo.REGRAS_CAUSA_EFEITO_PADRAO.items():
+        eventos = regras_salvas.get(funcao, eventos_padrao_funcao)
+        ws.append([funcao] + ["X" if ev in eventos else "" for ev in eventos_padrao])
+
+    ws = wb.create_sheet("CausaEfeitoManual")
+    ws.append(["Entrada", "Saída", "Valor"])
+    for chave, valor in (blob.get("manual") or {}).items():
+        entrada, _, saida = chave.partition("|")
+        ws.append([entrada, saida, "SIM" if valor else "NAO"])
 
     return wb
 
@@ -574,8 +714,15 @@ def importar_planilha(projeto_id: int, diagrama_id: int, arquivo: UploadFile = F
                                 proj=pj, ver=ver, apr=apr, data=data, ordem=i))
 
         db.query(SdaiArea).filter(SdaiArea.diagrama_id == diagrama_id).delete()
-        for i, (codigo, (linha1, linha2)) in enumerate(d["areas"].items()):
-            db.add(SdaiArea(diagrama_id=diagrama_id, codigo=codigo, linha1=linha1, linha2=linha2, ordem=i))
+        for i, (codigo, loc) in enumerate(d["locais"].items()):
+            db.add(SdaiArea(diagrama_id=diagrama_id, codigo=codigo, linha1=loc["linha1"], linha2=loc["linha2"],
+                            pavimento=loc["pavimento"], area_m2=loc["area_m2"],
+                            maior_dimensao_m=loc["maior_dimensao_m"], zona_deteccao=loc["zona_deteccao"],
+                            zona_alarme=loc["zona_alarme"], ordem=i))
+
+        db.query(SdaiZonaAlarme).filter(SdaiZonaAlarme.diagrama_id == diagrama_id).delete()
+        for i, (codigo, descricao) in enumerate(d["zonas_alarme"].items()):
+            db.add(SdaiZonaAlarme(diagrama_id=diagrama_id, codigo=codigo, descricao=descricao, ordem=i))
 
         lacos_existentes = {lc.laco for lc in diagrama.lacos}
         for laco_num in sorted({x["laco"] for x in d["slc"]}):
@@ -592,13 +739,21 @@ def importar_planilha(projeto_id: int, diagrama_id: int, arquivo: UploadFile = F
                 diagrama_id=diagrama_id, id_interno=str(uuid.uuid4()), laco=x["laco"], sequencia=x["seq"],
                 tipo=x["tipo"], numero_endereco=x.get("numero_endereco"),
                 endereco_fixado=bool(x.get("endereco_fixado")),
-                tag=x["tag"], area_codigo=x["area"], modelo=x["modelo"],
-                campo_codigo=x["campo_cod"], campo_descricao=x["campo_desc"],
+                tag=x["tag"], area_codigo=x["local"], modelo=x["modelo"],
+                campo_codigo=x["campo_cod"], campo_descricao=x["campo_desc"], evento=x.get("evento", ""),
                 ramal="principal", distancia_anterior_m=0.0, ordem=i,
             )
             db.add(obj)
             dispositivos_criados.append(obj)
         por_tag = {obj.tag: obj for obj in dispositivos_criados}
+        # alias por TAG calculada OU informada (maiúsculas) - mesmo padrão de
+        # sdai_dados.calcular_causa_efeito.alias_tag, pra resolver a coluna Tag da aba
+        # SaidasModulo mesmo que o usuário tenha digitado a tag antiga/informativa.
+        alias_tag_obj = {}
+        for x, obj in zip(d["slc"], dispositivos_criados):
+            alias_tag_obj[obj.tag.upper()] = obj
+            if x.get("tag_informada"):
+                alias_tag_obj.setdefault(x["tag_informada"].upper(), obj)
 
         circuitos_antigos_ids = [c.id for c in diagrama.circuitos]
         if circuitos_antigos_ids:
@@ -609,22 +764,32 @@ def importar_planilha(projeto_id: int, diagrama_id: int, arquivo: UploadFile = F
             circuito_orm = SdaiCircuito(diagrama_id=diagrama_id, nome_circuito=c["circuito"],
                                          origem=mod.tag if mod else c["origem"],
                                          origem_dispositivo_id=mod.id_interno if mod else None,
-                                         area_codigo=c["area"], elr=c["elr"], ordem=i)
+                                         area_codigo=c["local"], elr=c["elr"], funcao=c.get("funcao", ""),
+                                         zonas_alarme=",".join(c.get("zonas_alarme", [])), ordem=i)
             db.add(circuito_orm)
             db.flush()
             for av in [a for a in d["avisadores"] if a["circuito"] == c["circuito"]]:
                 db.add(SdaiAvisador(circuito_id=circuito_orm.id, sequencia=av["seq"], tag=av["tag"],
-                                     area_codigo=av["area"], modelo=av["modelo"],
+                                     area_codigo=av["local"], modelo=av["modelo"],
                                      distancia_anterior_m=0.0, corrente_alarme_a=0.0))
 
-        # a planilha standalone não tem id_interno - entradas de causa-efeito importadas de Excel
-        # viram texto livre (sem dispositivo_id); a tela pode depois ligá-las a um dispositivo.
-        ce = d["ce"]
-        conteudo_ce = json.dumps({
-            "entradas": [{"dispositivo_id": None, "rotulo_livre": e} for e in ce["entradas"]],
-            "saidas": ce["saidas"],
-            "marcas": {f"{i},{j}": True for (i, j) in ce["marcas"]},
-        }, ensure_ascii=False)
+        db.query(SdaiSaidaModulo).filter(SdaiSaidaModulo.diagrama_id == diagrama_id).delete()
+        for i, sm in enumerate(d.get("saidas_modulo", [])):
+            mod = alias_tag_obj.get(sm["tag"].upper())
+            if mod:
+                db.add(SdaiSaidaModulo(diagrama_id=diagrama_id, dispositivo_id=mod.id_interno,
+                                        funcao=sm["funcao"], zonas_alarme=",".join(sm["zonas_alarme"]), ordem=i))
+
+        # regras/manual (item 8) são a parte editável da causa-efeito (o resto da matriz é
+        # calculada - ver calcular_causa_efeito); vazio quando a planilha não trouxer as abas
+        # RegrasCausaEfeito/CausaEfeitoManual (ler_planilha já cai no padrão de catalogo.py nesse caso).
+        regras_padrao = {f: sorted(evs) for f, evs in sdai_catalogo.REGRAS_CAUSA_EFEITO_PADRAO.items()}
+        regras_importadas = {f: sorted(evs) for f, evs in d.get("regras_ce", {}).items()}
+        blob_ce = {
+            "regras": {} if regras_importadas == regras_padrao else regras_importadas,
+            "manual": {f"{e}|{s}": v for (e, s), v in d.get("manual_ce", {}).items()},
+        }
+        conteudo_ce = json.dumps(blob_ce, ensure_ascii=False)
         if diagrama.causa_efeito:
             diagrama.causa_efeito.dados = conteudo_ce
         else:
@@ -632,7 +797,7 @@ def importar_planilha(projeto_id: int, diagrama_id: int, arquivo: UploadFile = F
 
         db.commit()
         return schemas.ImportarPlanilhaOut(
-            erros=[], avisos=avisos, importado=True, num_areas=len(d["areas"]),
+            erros=[], avisos=avisos, importado=True, num_areas=len(d["locais"]),
             num_dispositivos_slc=len(d["slc"]), num_circuitos=len(d["circuitos"]),
             num_avisadores=len(d["avisadores"]),
         )

@@ -69,7 +69,8 @@ const TelaSdaiCircuitos = (() => {
 
   const ABAS = [
     { id: "dados", label: "Dados do projeto" },
-    { id: "areas", label: "Áreas" },
+    { id: "areas", label: "Locais" },
+    { id: "zonasalarme", label: "Zonas de Alarme" },
     { id: "slc", label: "Laços SLC" },
     { id: "nac", label: "Circuitos NAC" },
     { id: "causaefeito", label: "Causa e Efeito" },
@@ -91,6 +92,12 @@ const TelaSdaiCircuitos = (() => {
   }
   function formatarTagDispositivo(laco, tipo, numero) { return `L${laco}${tipo}${String(numero).padStart(3, "0")}`; }
   function formatarTagIsolador(laco, numero) { return `L${laco}ISO${String(numero).padStart(2, "0")}`; }
+
+  // ---------------- Causa e efeito (item 8 — espelha app/sdai_diagrama/catalogo.py) ----------------
+  const EVENTOS_MM = ["Alarme", "Supervisão", "Falha", "Disparo (supressão)", "Pré-alarme"];
+  const FUNCOES_NAC = ["Evacuação", "Alerta", "Abandono de supressão"];
+  const FUNCOES_MODULO = ["Desligar HVAC", "Fechar damper", "Liberar portas", "Liberar agente",
+                           "Parar elevador", "Partir bomba", "Outra"];
   function formatarTagAvisador(circuito, numero) { return `${circuito}AV${String(numero).padStart(2, "0")}`; }
 
   // doLaco: dispositivos do laço ativo, JÁ na ordem de Sequência. Retorna um Map (objeto do
@@ -151,7 +158,7 @@ const TelaSdaiCircuitos = (() => {
       const rotulo = `${a.codigo} – ${[a.linha1, a.linha2].filter(Boolean).join(" / ") || "(sem rótulo)"}`;
       return `<option value="${Util.esc(a.codigo)}" ${a.codigo === valorAtual ? "selected" : ""}>${Util.esc(rotulo)}</option>`;
     }).join("");
-    return opts + `<option value="__nova__">+ nova área...</option>`;
+    return opts + `<option value="__nova__">+ novo local...</option>`;
   }
 
   // Abre um formulário rápido de código/linha1/linha2, grava via o endpoint de áreas (lista
@@ -166,16 +173,17 @@ const TelaSdaiCircuitos = (() => {
       });
       observer.observe(modalRoot, { childList: true });
       Util.abrirModal(`
-        ${Util.cabecalhoModal("Nova área")}
+        ${Util.cabecalhoModal("Novo local")}
         <form id="form-nova-area">
           <div class="form-grid">
             <div class="campo"><label>Código *</label><input name="codigo" required placeholder="Ex.: D" style="width:90px"></div>
             <div class="campo span2"><label>Linha 1</label><input name="linha1" placeholder="Ex.: ÁREA D"></div>
             <div class="campo span2"><label>Linha 2</label><input name="linha2" placeholder="Ex.: DEPÓSITO"></div>
           </div>
+          <small class="ajuda">Pavimento, área, dimensão e zonas ficam na aba Locais — preencha depois lá.</small>
           <div class="modal-footer">
             <button type="button" class="btn secundario" data-fechar>Cancelar</button>
-            <button type="submit" class="btn">Adicionar área</button>
+            <button type="submit" class="btn">Adicionar local</button>
           </div>
         </form>
       `, (root) => {
@@ -184,13 +192,17 @@ const TelaSdaiCircuitos = (() => {
           const obj = Util.formToObj(ev.target);
           if (!obj.codigo) return;
           try {
-            const novaLista = [...(diagrama.areas || []).map((a) => ({ codigo: a.codigo, linha1: a.linha1 || "", linha2: a.linha2 || "" })),
-                                { codigo: obj.codigo, linha1: obj.linha1 || "", linha2: obj.linha2 || "" }];
+            // Preserva TODOS os campos dos locais já existentes (pavimento/área/zonas, que esta
+            // tela não mostra) — a substituição é sempre da lista inteira (ver substituir_areas).
+            const novaLista = [...(diagrama.areas || []).map((a) => ({ ...a })),
+                                { codigo: obj.codigo, linha1: obj.linha1 || "", linha2: obj.linha2 || "",
+                                  pavimento: "", area_m2: null, maior_dimensao_m: null,
+                                  zona_deteccao: "", zona_alarme: "" }];
             diagrama.areas = await Api.substituirAreasSdaiCircuitos(pid, diagrama.id, novaLista);
             resolvido = true;
             observer.disconnect();
             Util.fecharModal();
-            Util.toast("Área adicionada.", "ok");
+            Util.toast("Local adicionado.", "ok");
             resolve(obj.codigo);
           } catch (err) { Util.erro(err); }
         });
@@ -209,9 +221,25 @@ const TelaSdaiCircuitos = (() => {
 
   // ---------------- Ícone de ajuda ("?") com popover — delegado globalmente, uma vez só ----------------
 
-  const TEXTO_AJUDA_AREA = "Área é o local de instalação do dispositivo. No desenho ela agrupa os dispositivos em "
-    + "faixas com contorno tracejado e rótulo de 2 linhas, entra nos títulos dos NACs e na matriz de causa e "
-    + "efeito, e costuma marcar onde entra um isolador (no início de cada área).";
+  const TEXTO_AJUDA_AREA = "Local de instalação. Agrupa os dispositivos no desenho (retângulo tracejado com o "
+    + "nome do local), define a zona de detecção e de alarme e aparece na lista de endereços.";
+
+  const TEXTO_AJUDA_EQUIPAMENTO = "Equipamento ligado ao módulo (ex.: chave de fluxo, válvula, bomba, damper). "
+    + "Opcional — o diagrama é gerado mesmo vazio, sem erro nem aviso. TAG é texto livre, até 12 caracteres "
+    + "(ex.: FS-01, PSH-1203); Descrição, até 30. Só MM, MC e MR podem ter equipamento conectado. No desenho "
+    + "aparece como o símbolo do equipamento ligado ao módulo (contato do MM, carga do MC, relé do MR); um MC "
+    + "que já é origem de um circuito NAC mostra só um rótulo, porque a ligação do circuito já está desenhada.";
+
+  const TEXTO_AJUDA_EVENTO_MM = "Evento que o módulo de monitoração (MM) sinaliza quando o contato fecha — "
+    + "usado na matriz de causa e efeito. DF/DT/AM sempre geram Alarme (não escolhível). Padrão: Alarme.";
+
+  const TEXTO_AJUDA_FUNCAO_NAC = "Função deste circuito na matriz de causa e efeito (aba Causa e Efeito). "
+    + "Vazio = o circuito não entra na matriz. Dispara quando o evento de uma entrada bate com a regra da "
+    + "função (editável lá) E a zona de alarme da entrada está entre as marcadas abaixo.";
+
+  const TEXTO_AJUDA_REGRAS_CE = "Tabela editável: quais eventos acionam cada função. Vem com os valores "
+    + "padrão (ex.: Evacuação ← Alarme; Liberar agente ← Disparo (supressão); TROUBLE ← Falha). Mudar aqui "
+    + "recalcula a matriz acima na hora.";
 
   function botaoAjuda(id, texto) {
     return `<button type="button" class="ajuda-icone" data-ajuda-id="${id}" data-ajuda-texto="${Util.esc(texto)}" title="${Util.esc(texto)}">?</button>`;
@@ -399,7 +427,7 @@ const TelaSdaiCircuitos = (() => {
 
     const abaEl = el.querySelector("#aba-conteudo");
     const renderizadores = {
-      dados: renderAbaDados, areas: renderAbaAreas, slc: renderAbaSlc,
+      dados: renderAbaDados, areas: renderAbaAreas, zonasalarme: renderAbaZonasAlarme, slc: renderAbaSlc,
       nac: renderAbaNac, causaefeito: renderAbaCausaEfeito, planilha: renderAbaPlanilha,
     };
     renderizadores[abaAtiva](abaEl, diagrama);
@@ -544,23 +572,97 @@ const TelaSdaiCircuitos = (() => {
     const pid = State.getProjetoAtivo().id;
     let lista = (diagrama.areas || []).map((a) => ({ ...a }));
 
+    function opcoesZonaAlarme(valorAtual) {
+      const zonas = diagrama.zonas_alarme || [];
+      const opts = zonas.map((z) => `<option value="${Util.esc(z.codigo)}" ${z.codigo === valorAtual ? "selected" : ""}>${Util.esc(z.codigo)}</option>`).join("");
+      return `<option value="">—</option>` + opts;
+    }
+
     function desenhar() {
       el.innerHTML = `
-        <div class="toolbar"><div class="spacer"></div><button type="button" class="btn secundario pequeno" id="btn-add-area">+ Adicionar área</button></div>
-        ${lista.length === 0 ? '<div class="vazio">Nenhuma área cadastrada.</div>' : `
+        <div class="info-box">${Util.esc(TEXTO_AJUDA_AREA)}</div>
+        <div class="toolbar"><div class="spacer"></div><button type="button" class="btn secundario pequeno" id="btn-add-area">+ Adicionar local</button></div>
+        ${lista.length === 0 ? '<div class="vazio">Nenhum local cadastrado.</div>' : `
         <div class="wrap-table"><table class="grid">
-          <thead><tr><th>Código</th><th>Linha 1</th><th>Linha 2</th><th class="acoes-col">Ações</th></tr></thead>
+          <thead><tr><th>Código</th><th>Linha 1</th><th>Linha 2</th><th>Pavimento</th><th>Área (m²)</th>
+            <th>Maior dimensão (m)</th><th>Zona de detecção</th><th>Zona de alarme</th><th class="acoes-col">Ações</th></tr></thead>
           <tbody>${lista.map((a, i) => `
             <tr>
               <td><input data-campo="codigo" data-i="${i}" value="${Util.esc(a.codigo)}" style="width:70px"></td>
               <td><input data-campo="linha1" data-i="${i}" value="${Util.esc(a.linha1)}"></td>
               <td><input data-campo="linha2" data-i="${i}" value="${Util.esc(a.linha2)}"></td>
+              <td><input data-campo="pavimento" data-i="${i}" value="${Util.esc(a.pavimento || "")}" style="width:90px"></td>
+              <td><input data-campo="area_m2" data-i="${i}" type="text" inputmode="decimal" value="${a.area_m2 ?? ""}" style="width:70px"></td>
+              <td><input data-campo="maior_dimensao_m" data-i="${i}" type="text" inputmode="decimal" value="${a.maior_dimensao_m ?? ""}" style="width:70px"></td>
+              <td><input data-campo="zona_deteccao" data-i="${i}" value="${Util.esc(a.zona_deteccao || "")}" style="width:80px" placeholder="ex.: ZD-A"></td>
+              <td><select data-campo-za="${i}">${opcoesZonaAlarme(a.zona_alarme || "")}</select></td>
+              <td class="acoes-col"><button type="button" class="link perigo" data-remover="${i}">remover</button></td>
+            </tr>
+          `).join("")}</tbody>
+        </table></div>`}
+        <small class="ajuda">Zona de detecção: código livre que agrupa locais (até 1600 m², 100 m, 1 pavimento e
+          20 dispositivos de detecção, somados — ver aba Zonas de Alarme pra cadastrar as zonas de alarme usadas aqui).</small>
+        <div class="modal-footer" style="justify-content:flex-start;padding-left:0">
+          <button type="button" class="btn" id="btn-salvar-areas">Salvar locais</button>
+        </div>
+      `;
+      el.querySelectorAll("[data-campo]").forEach((inp) => inp.addEventListener("input", () => {
+        const campo = inp.dataset.campo;
+        const numerico = campo === "area_m2" || campo === "maior_dimensao_m";
+        lista[Number(inp.dataset.i)][campo] = numerico ? (inp.value === "" ? null : Util.paraNumero(inp.value)) : inp.value;
+      }));
+      el.querySelectorAll("[data-campo-za]").forEach((sel) => sel.addEventListener("change", () => {
+        lista[Number(sel.dataset.campoZa)].zona_alarme = sel.value;
+      }));
+      el.querySelectorAll("[data-remover]").forEach((b) => b.addEventListener("click", () => {
+        lista.splice(Number(b.dataset.remover), 1);
+        desenhar();
+      }));
+      el.querySelector("#btn-add-area").addEventListener("click", () => {
+        lista.push({ codigo: "", linha1: "", linha2: "", pavimento: "", area_m2: null,
+                     maior_dimensao_m: null, zona_deteccao: "", zona_alarme: "" });
+        desenhar();
+      });
+      el.querySelector("#btn-salvar-areas").addEventListener("click", async () => {
+        try {
+          diagrama.areas = await Api.substituirAreasSdaiCircuitos(pid, diagrama.id, lista.map((a) => ({
+            codigo: a.codigo, linha1: a.linha1 || "", linha2: a.linha2 || "", pavimento: a.pavimento || "",
+            area_m2: a.area_m2 ?? null, maior_dimensao_m: a.maior_dimensao_m ?? null,
+            zona_deteccao: a.zona_deteccao || "", zona_alarme: a.zona_alarme || "",
+          })));
+          Util.toast("Locais salvos.", "ok");
+        } catch (err) { Util.erro(err); }
+      });
+    }
+
+    desenhar();
+  }
+
+  // ---------------- Aba: Zonas de Alarme ----------------
+
+  function renderAbaZonasAlarme(el, diagrama) {
+    const pid = State.getProjetoAtivo().id;
+    let lista = (diagrama.zonas_alarme || []).map((z) => ({ ...z }));
+
+    function desenhar() {
+      el.innerHTML = `
+        <div class="info-box">Zona de alarme: agrupa uma ou mais zonas de detecção (ver aba Locais) que disparam
+          juntas a mesma evacuação/alerta. Uma zona de detecção fica contida numa única zona de alarme, mas uma
+          zona de alarme pode atender várias zonas de detecção/locais.</div>
+        <div class="toolbar"><div class="spacer"></div><button type="button" class="btn secundario pequeno" id="btn-add-za">+ Adicionar zona de alarme</button></div>
+        ${lista.length === 0 ? '<div class="vazio">Nenhuma zona de alarme cadastrada.</div>' : `
+        <div class="wrap-table"><table class="grid">
+          <thead><tr><th>Código</th><th>Descrição</th><th class="acoes-col">Ações</th></tr></thead>
+          <tbody>${lista.map((z, i) => `
+            <tr>
+              <td><input data-campo="codigo" data-i="${i}" value="${Util.esc(z.codigo)}" style="width:90px" placeholder="ex.: ZA01"></td>
+              <td><input data-campo="descricao" data-i="${i}" value="${Util.esc(z.descricao)}"></td>
               <td class="acoes-col"><button type="button" class="link perigo" data-remover="${i}">remover</button></td>
             </tr>
           `).join("")}</tbody>
         </table></div>`}
         <div class="modal-footer" style="justify-content:flex-start;padding-left:0">
-          <button type="button" class="btn" id="btn-salvar-areas">Salvar áreas</button>
+          <button type="button" class="btn" id="btn-salvar-za">Salvar zonas de alarme</button>
         </div>
       `;
       el.querySelectorAll("[data-campo]").forEach((inp) => inp.addEventListener("input", () => {
@@ -570,16 +672,16 @@ const TelaSdaiCircuitos = (() => {
         lista.splice(Number(b.dataset.remover), 1);
         desenhar();
       }));
-      el.querySelector("#btn-add-area").addEventListener("click", () => {
-        lista.push({ codigo: "", linha1: "", linha2: "" });
+      el.querySelector("#btn-add-za").addEventListener("click", () => {
+        lista.push({ codigo: "", descricao: "" });
         desenhar();
       });
-      el.querySelector("#btn-salvar-areas").addEventListener("click", async () => {
+      el.querySelector("#btn-salvar-za").addEventListener("click", async () => {
         try {
-          diagrama.areas = await Api.substituirAreasSdaiCircuitos(pid, diagrama.id, lista.map((a) => ({
-            codigo: a.codigo, linha1: a.linha1 || "", linha2: a.linha2 || "",
+          diagrama.zonas_alarme = await Api.substituirZonasAlarmeSdaiCircuitos(pid, diagrama.id, lista.map((z) => ({
+            codigo: z.codigo, descricao: z.descricao || "",
           })));
-          Util.toast("Áreas salvas.", "ok");
+          Util.toast("Zonas de alarme salvas.", "ok");
         } catch (err) { Util.erro(err); }
       });
     }
@@ -671,7 +773,7 @@ const TelaSdaiCircuitos = (() => {
       const doLaco = dispositivos.filter((d) => d.laco === lacoAtivo).sort((a, b) => a.sequencia - b.sequencia);
       const lc = lacos.find((x) => x.laco === lacoAtivo);
       const mostraRamal = lc && lc.classe === "B";
-      const totalColunas = 11 + (mostraRamal ? 1 : 0);
+      const totalColunas = 14 + (mostraRamal ? 1 : 0);
 
       const { resultado: calc, errosLaco } = calcularEnderecosETags(doLaco, lacoAtivo || 0, LIMITES_NOTIFIER);
 
@@ -679,7 +781,7 @@ const TelaSdaiCircuitos = (() => {
       const avisoArea = new Map();
       doLaco.forEach((d) => {
         if (d.area_codigo !== areaAnterior) {
-          if (d.tipo !== "ISO") avisoArea.set(d, `A área "${d.area_codigo || "?"}" começa aqui sem um isolador (ISO) no início.`);
+          if (d.tipo !== "ISO") avisoArea.set(d, `O local "${d.area_codigo || "?"}" começa aqui sem um isolador (ISO) no início.`);
           areaAnterior = d.area_codigo;
         }
       });
@@ -689,15 +791,24 @@ const TelaSdaiCircuitos = (() => {
         <div id="erros-laco-slc">${errosLaco.length ? `<div class="alerta-box">${errosLaco.map((e) => Util.esc(e)).join("<br>")}</div>` : ""}</div>
         ${tiposPresentes.map((t) => datalistModelos(`dl-modelo-slc-${t}`, t)).join("")}
         <div class="wrap-table compacta"><table class="grid">
-          <thead><tr>
-            <th title="Arraste para reordenar"></th>
-            <th>Seq.</th><th>Tipo</th><th>Fixar?</th><th>Nº (se fixar)</th>
-            <th>Endereço</th><th>Tag</th>
-            <th>Área ${botaoAjuda("ajuda-area-slc", TEXTO_AJUDA_AREA)}</th>
-            <th>Modelo</th>
-            ${mostraRamal ? "<th>Ramal</th>" : ""}
-            <th>Distância do anterior (m)</th><th class="acoes-col">Ações</th>
-          </tr></thead>
+          <thead>
+            <tr>
+              <th colspan="9"></th>
+              <th colspan="2">Equipamento conectado ${botaoAjuda("ajuda-equip-slc", TEXTO_AJUDA_EQUIPAMENTO)}</th>
+              <th colspan="${mostraRamal ? 4 : 3}"></th>
+            </tr>
+            <tr>
+              <th title="Arraste para reordenar"></th>
+              <th>Seq.</th><th>Tipo</th><th>Fixar?</th><th>Nº (se fixar)</th>
+              <th>Endereço</th><th>Tag</th>
+              <th>Local ${botaoAjuda("ajuda-area-slc", TEXTO_AJUDA_AREA)}</th>
+              <th>Modelo</th>
+              <th>TAG</th><th>Descrição</th>
+              <th>Evento ${botaoAjuda("ajuda-evento-slc", TEXTO_AJUDA_EVENTO_MM)}</th>
+              ${mostraRamal ? "<th>Ramal</th>" : ""}
+              <th>Distância do anterior (m)</th><th class="acoes-col">Ações</th>
+            </tr>
+          </thead>
           <tbody>${doLaco.map((d, i) => {
             const gi = dispositivos.indexOf(d);
             const c = calc.get(d);
@@ -713,6 +824,13 @@ const TelaSdaiCircuitos = (() => {
               <td class="celula-calculada cel-tag">${Util.esc(c.tag)}</td>
               <td><select data-d="area_codigo" data-i="${gi}">${opcoesArea(diagrama, d.area_codigo)}</select></td>
               <td><input data-d="modelo" data-i="${gi}" value="${Util.esc(d.modelo)}" style="width:110px" list="dl-modelo-slc-${d.tipo}" placeholder="Digite ou escolha"></td>
+              <td><input data-d="campo_codigo" data-i="${gi}" value="${Util.esc(d.campo_codigo || "")}" style="width:80px" maxlength="12"
+                    ${["MM", "MC", "MR"].includes(d.tipo) ? "" : "disabled title=\"Equipamento conectado só em MM, MC e MR\""}></td>
+              <td><input data-d="campo_descricao" data-i="${gi}" value="${Util.esc(d.campo_descricao || "")}" style="width:130px" maxlength="30"
+                    ${["MM", "MC", "MR"].includes(d.tipo) ? "" : "disabled title=\"Equipamento conectado só em MM, MC e MR\""}></td>
+              <td><select data-d="evento" data-i="${gi}" ${d.tipo === "MM" ? "" : "disabled title=\"Evento só em MM\""}>
+                    ${EVENTOS_MM.map((ev) => `<option value="${ev}" ${(d.evento || "Alarme") === ev ? "selected" : ""}>${ev}</option>`).join("")}
+                  </select></td>
               ${mostraRamal ? `<td><input data-d="ramal" data-i="${gi}" value="${Util.esc(d.ramal || "principal")}" style="width:80px"></td>` : ""}
               <td><input data-d="distancia_anterior_m" data-i="${gi}" type="text" inputmode="decimal" value="${d.distancia_anterior_m}" style="width:70px"></td>
               <td class="acoes-col">
@@ -806,7 +924,7 @@ const TelaSdaiCircuitos = (() => {
         dispositivos.push({
           id_interno: null, laco: lacoAtivo, sequencia: doLaco.length + 1, tipo: "DF",
           endereco_fixado: false, numero_endereco: null,
-          area_codigo: areaHerdada, modelo: "", campo_codigo: "", campo_descricao: "",
+          area_codigo: areaHerdada, modelo: "", campo_codigo: "", campo_descricao: "", evento: "",
           ramal: "principal", distancia_anterior_m: 0,
         });
         desenharDispositivos();
@@ -849,6 +967,7 @@ const TelaSdaiCircuitos = (() => {
           numero_endereco: d.endereco_fixado ? d.numero_endereco : null,
           area_codigo: d.area_codigo || "", modelo: d.modelo || "",
           campo_codigo: d.campo_codigo || "", campo_descricao: d.campo_descricao || "",
+          evento: d.tipo === "MM" ? (d.evento || "") : "",
           ramal: d.ramal || "principal", distancia_anterior_m: d.distancia_anterior_m || 0,
         })));
         lacos = diagrama.lacos.map((lc) => ({ ...lc }));
@@ -930,7 +1049,7 @@ const TelaSdaiCircuitos = (() => {
       el.querySelector("#btn-add-circuito").addEventListener("click", () => {
         circuitos.push({ nome_circuito: `NAC${circuitos.length + 1}`, origem: "", origem_dispositivo_id: null, area_codigo: "", elr: "",
                          classe: "B", secao_mm2: 1.5, tensao_nominal_v: 24.0, queda_admissivel_pct: 10.0,
-                         corrente_max_central_a: 1.5, resistencia_max_central_ohm: 20.0, avisadores: [] });
+                         corrente_max_central_a: 1.5, resistencia_max_central_ohm: 20.0, funcao: "", zonas_alarme: [], avisadores: [] });
         circuitoAberto = chaveCircuito(circuitos[circuitos.length - 1]);
         desenhar();
       });
@@ -959,8 +1078,22 @@ const TelaSdaiCircuitos = (() => {
               <select data-c="origem-select" data-chave="${chave}">${opcoesOrigemCircuito(c)}</select>
               <small class="ajuda">NAC1..4 = saída direta da central; ou escolha o módulo de controle (MC) do laço — a tag mostrada é sempre a atual.</small>
             </div>
-            <div class="campo"><label>Área</label><select data-c="area_codigo" data-chave="${chave}">${opcoesArea(diagrama, c.area_codigo)}</select></div>
+            <div class="campo"><label>Local</label><select data-c="area_codigo" data-chave="${chave}">${opcoesArea(diagrama, c.area_codigo)}</select></div>
             <div class="campo"><label>ELR</label><input data-c="elr" data-chave="${chave}" value="${Util.esc(c.elr)}" placeholder="Vazio = padrão da central"></div>
+            <div class="campo"><label>Função (causa e efeito) ${botaoAjuda("ajuda-funcao-nac", TEXTO_AJUDA_FUNCAO_NAC)}</label>
+              <select data-c="funcao" data-chave="${chave}">
+                <option value="">— nenhuma (não entra na matriz) —</option>
+                ${FUNCOES_NAC.map((f) => `<option value="${f}" ${c.funcao === f ? "selected" : ""}>${f}</option>`).join("")}
+              </select>
+            </div>
+            <div class="campo"><label>Zonas de alarme</label>
+              <div class="checks" style="flex-wrap:wrap">${(diagrama.zonas_alarme || []).length
+                ? diagrama.zonas_alarme.map((z) => `
+                  <label><input type="checkbox" data-c-zona="${chave}" value="${Util.esc(z.codigo)}" ${(c.zonas_alarme || []).includes(z.codigo) ? "checked" : ""}> ${Util.esc(z.codigo)}</label>
+                `).join("")
+                : '<small class="ajuda">Nenhuma zona de alarme cadastrada ainda (aba Locais).</small>'}
+              </div>
+            </div>
             <div class="campo"><label>Classe</label><select data-c="classe" data-chave="${chave}">${["A", "B"].map((x) => `<option value="${x}" ${c.classe === x ? "selected" : ""}>Classe ${x}</option>`).join("")}</select></div>
             <div class="campo"><label>Seção do condutor (mm²)</label><input data-c="secao_mm2" data-chave="${chave}" type="text" inputmode="decimal" value="${c.secao_mm2}"></div>
             <div class="campo"><label>Tensão nominal (V)</label><input data-c="tensao_nominal_v" data-chave="${chave}" type="text" inputmode="decimal" value="${c.tensao_nominal_v}"></div>
@@ -972,7 +1105,7 @@ const TelaSdaiCircuitos = (() => {
 
           <h4 style="margin-top:16px">Avisadores (sequência do painel para o mais distante)</h4>
           <div class="wrap-table compacta"><table class="grid">
-            <thead><tr><th>Seq.</th><th>Tag</th><th>Área</th><th>Modelo</th><th>Distância do anterior (m)</th><th>Corrente de alarme (na tensão mínima de operação, A)</th><th>Tensão mínima do dispositivo (V)</th><th class="acoes-col">Ações</th></tr></thead>
+            <thead><tr><th>Seq.</th><th>Tag</th><th>Local</th><th>Modelo</th><th>Distância do anterior (m)</th><th>Corrente de alarme (na tensão mínima de operação, A)</th><th>Tensão mínima do dispositivo (V)</th><th class="acoes-col">Ações</th></tr></thead>
             <tbody>${c.avisadores.map((a, j) => `
               <tr>
                 <td><input data-a="sequencia" data-chave="${chave}" data-j="${j}" type="text" inputmode="numeric" value="${a.sequencia}" style="width:46px"></td>
@@ -1030,6 +1163,13 @@ const TelaSdaiCircuitos = (() => {
           c.origem = sel.value;
         }
         desenharListaCircuitos();
+      }));
+      listaEl.querySelectorAll("[data-c-zona]").forEach((cb) => cb.addEventListener("change", () => {
+        const chave = isNaN(Number(cb.dataset.cZona)) ? cb.dataset.cZona : Number(cb.dataset.cZona);
+        const c = circuitos.find((x) => chaveCircuito(x) === chave);
+        const atuais = new Set(c.zonas_alarme || []);
+        if (cb.checked) atuais.add(cb.value); else atuais.delete(cb.value);
+        c.zonas_alarme = [...atuais];
       }));
       listaEl.querySelectorAll("select[data-c='area_codigo']").forEach((sel) => {
         const chave = isNaN(Number(sel.dataset.chave)) ? sel.dataset.chave : Number(sel.dataset.chave);
@@ -1101,6 +1241,7 @@ const TelaSdaiCircuitos = (() => {
           classe: c.classe || "B", secao_mm2: c.secao_mm2 || 1.5, tensao_nominal_v: c.tensao_nominal_v || 24.0,
           queda_admissivel_pct: c.queda_admissivel_pct || 10.0, corrente_max_central_a: c.corrente_max_central_a,
           resistencia_max_central_ohm: c.resistencia_max_central_ohm,
+          funcao: c.funcao || "", zonas_alarme: c.zonas_alarme || [],
         })));
         // Um circuito recém-criado volta sem avisadores (o endpoint de circuitos não
         // grava essa lista aninhada — isso é feito à parte por /avisadores). Preserva
@@ -1151,72 +1292,159 @@ const TelaSdaiCircuitos = (() => {
   async function renderAbaCausaEfeito(el, diagrama) {
     const pid = State.getProjetoAtivo().id;
     el.innerHTML = '<div class="vazio">Carregando…</div>';
-    const ce = await Api.obterCausaEfeitoSdaiCircuitos(pid, diagrama.id);
-    let entradas = ce.entradas.map((e) => ({ ...e }));
-    let saidas = [...ce.saidas];
-    let marcas = { ...ce.marcas };
-
-    function opcoesDispositivoEntrada(valorAtual) {
-      const opts = (diagrama.dispositivos_slc || []).map((d) =>
-        `<option value="${d.id_interno}" ${d.id_interno === valorAtual ? "selected" : ""}>${Util.esc(d.tag)} — ${Util.esc(d.modelo || d.tipo)}</option>`).join("");
-      return `<option value="">— nenhum (só texto livre) —</option>` + opts;
+    let saidasModulo = (diagrama.saidas_modulo || []).map((sm) => ({ ...sm, zonas_alarme: [...(sm.zonas_alarme || [])] }));
+    let ce;
+    try {
+      ce = await Api.obterCausaEfeitoSdaiCircuitos(pid, diagrama.id);
+    } catch (err) {
+      el.innerHTML = `<div class="alerta-box">${Util.esc(err.message || String(err))}</div>`;
+      return;
     }
+
+    function dispositivosMrMc() { return (diagrama.dispositivos_slc || []).filter((d) => d.tipo === "MR" || d.tipo === "MC"); }
 
     function desenhar() {
       el.innerHTML = `
-        <div class="info-box">Linhas = entradas (detectores/acionadores/módulos de supervisão); colunas = saídas (avisadores por circuito, desligamentos, comandos). Marque a célula onde a entrada aciona a saída. Uma entrada pode apontar pra um dispositivo do laço (a tag mostrada é sempre a atual) e/ou ter um rótulo livre (ex.: "Botoeira de alarme manual").</div>
-        <div class="toolbar">
-          <button type="button" class="btn secundario pequeno" id="btn-add-entrada">+ Entrada</button>
-          <button type="button" class="btn secundario pequeno" id="btn-add-saida">+ Saída</button>
-          <div class="spacer"></div>
-          <button type="button" class="btn" id="btn-salvar-ce">Salvar causa e efeito</button>
+        <div class="info-box">Matriz calculada a partir dos locais/zonas, do laço SLC (evento de cada MM) e dos circuitos NAC/saídas de módulo (função + zonas de alarme) — não é mais digitada célula a célula. Ajuste as regras função→evento ou force uma célula manualmente quando o automático não bastar.</div>
+        <h3>Saídas de módulo ${botaoAjuda("ajuda-saidas-modulo", "MR/MC usado como saída própria da matriz, além de (ou em vez de) ser origem de um circuito NAC.")}</h3>
+        <div id="saidas-modulo"></div>
+        <h3 style="margin-top:20px">Matriz de causa e efeito</h3>
+        <div id="matriz-ce"></div>
+        <h3 style="margin-top:20px">Regras função → evento ${botaoAjuda("ajuda-regras-ce", TEXTO_AJUDA_REGRAS_CE)}</h3>
+        <div id="regras-ce"></div>
+      `;
+      desenharSaidasModulo();
+      desenharMatriz();
+      desenharRegras();
+    }
+
+    function desenharSaidasModulo() {
+      const wrap = el.querySelector("#saidas-modulo");
+      const devices = dispositivosMrMc();
+      wrap.innerHTML = `
+        ${saidasModulo.length ? `<div class="wrap-table compacta"><table class="grid">
+          <thead><tr><th>Dispositivo (MR/MC)</th><th>Função</th><th>Zonas de alarme</th><th class="acoes-col">Ações</th></tr></thead>
+          <tbody>${saidasModulo.map((sm, i) => `
+            <tr>
+              <td><select data-sm="dispositivo_id" data-i="${i}">${devices.map((d) =>
+                `<option value="${d.id_interno}" ${d.id_interno === sm.dispositivo_id ? "selected" : ""}>${Util.esc(d.tag)} — ${Util.esc(d.modelo || d.tipo)}</option>`).join("")}</select></td>
+              <td><select data-sm="funcao" data-i="${i}">
+                    <option value="">— nenhuma —</option>
+                    ${FUNCOES_MODULO.map((f) => `<option value="${f}" ${sm.funcao === f ? "selected" : ""}>${f}</option>`).join("")}
+                  </select></td>
+              <td><div class="checks" style="flex-wrap:wrap">${(diagrama.zonas_alarme || []).length
+                ? diagrama.zonas_alarme.map((z) => `<label><input type="checkbox" data-sm-zona="${i}" value="${Util.esc(z.codigo)}" ${(sm.zonas_alarme || []).includes(z.codigo) ? "checked" : ""}> ${Util.esc(z.codigo)}</label>`).join("")
+                : '<small class="ajuda">Nenhuma zona cadastrada.</small>'}</div></td>
+              <td class="acoes-col"><button type="button" class="link perigo" data-remover-sm="${i}">remover</button></td>
+            </tr>
+          `).join("")}</tbody>
+        </table></div>` : '<div class="vazio">Nenhuma saída de módulo cadastrada.</div>'}
+        <button type="button" class="btn secundario pequeno" id="btn-add-sm" style="margin-top:8px" ${devices.length ? "" : "disabled title='Nenhum MR/MC no laço'"}>+ Adicionar saída de módulo</button>
+        <div class="modal-footer" style="justify-content:flex-start;padding-left:0;margin-top:10px">
+          <button type="button" class="btn secundario pequeno" id="btn-salvar-sm">Salvar saídas de módulo</button>
         </div>
+      `;
+      const btnAdd = wrap.querySelector("#btn-add-sm");
+      if (btnAdd) btnAdd.addEventListener("click", () => {
+        saidasModulo.push({ dispositivo_id: devices[0].id_interno, funcao: "", zonas_alarme: [] });
+        desenharSaidasModulo();
+      });
+      wrap.querySelectorAll("[data-remover-sm]").forEach((b) => b.addEventListener("click", () => {
+        saidasModulo.splice(Number(b.dataset.removerSm), 1);
+        desenharSaidasModulo();
+      }));
+      wrap.querySelectorAll("select[data-sm='dispositivo_id']").forEach((sel) => sel.addEventListener("change", () => {
+        saidasModulo[Number(sel.dataset.i)].dispositivo_id = sel.value;
+      }));
+      wrap.querySelectorAll("select[data-sm='funcao']").forEach((sel) => sel.addEventListener("change", () => {
+        saidasModulo[Number(sel.dataset.i)].funcao = sel.value;
+      }));
+      wrap.querySelectorAll("[data-sm-zona]").forEach((cb) => cb.addEventListener("change", () => {
+        const sm = saidasModulo[Number(cb.dataset.smZona)];
+        const atuais = new Set(sm.zonas_alarme || []);
+        if (cb.checked) atuais.add(cb.value); else atuais.delete(cb.value);
+        sm.zonas_alarme = [...atuais];
+      }));
+      wrap.querySelector("#btn-salvar-sm").addEventListener("click", async () => {
+        try {
+          const salvos = await Api.substituirSaidasModuloSdaiCircuitos(pid, diagrama.id, saidasModulo.map((sm) => ({
+            dispositivo_id: sm.dispositivo_id, funcao: sm.funcao || "", zonas_alarme: sm.zonas_alarme || [],
+          })));
+          diagrama.saidas_modulo = salvos;
+          saidasModulo = salvos.map((sm) => ({ ...sm, zonas_alarme: [...(sm.zonas_alarme || [])] }));
+          Util.toast("Saídas de módulo salvas.", "ok");
+          desenharSaidasModulo();
+          ce = await Api.obterCausaEfeitoSdaiCircuitos(pid, diagrama.id);
+          desenharMatriz();
+        } catch (err) { Util.erro(err); }
+      });
+    }
+
+    function desenharMatriz() {
+      const wrap = el.querySelector("#matriz-ce");
+      if (!ce.entradas.length || !ce.saidas.length) {
+        wrap.innerHTML = '<div class="vazio">Sem entradas e/ou saídas ainda — cadastre locais com detecção/MM com evento e circuitos/saídas de módulo com função.</div>';
+        return;
+      }
+      wrap.innerHTML = `
         <div class="wrap-table compacta"><table class="grid">
           <thead><tr>
             <th style="min-width:220px">Entrada \\ Saída</th>
-            ${saidas.map((s, j) => `<th><input data-saida="${j}" value="${Util.esc(s)}" style="width:90px"> <button type="button" class="link perigo" data-remover-saida="${j}" title="Remover saída">×</button></th>`).join("")}
+            ${ce.saidas.map((s) => `<th title="${Util.esc(s.funcao)}${s.zonas_alarme ? " — zonas " + s.zonas_alarme.join(", ") : " — vale pra qualquer zona"}">${Util.esc(s.rotulo)}</th>`).join("")}
           </tr></thead>
-          <tbody>${entradas.map((ent, i) => `
+          <tbody>${ce.entradas.map((ent, i) => `
             <tr>
-              <td>
-                <select data-entrada-disp="${i}" style="width:100%;margin-bottom:3px">${opcoesDispositivoEntrada(ent.dispositivo_id)}</select>
-                <div style="display:flex;gap:4px;align-items:center">
-                  <input data-entrada-rotulo="${i}" value="${Util.esc(ent.rotulo_livre)}" placeholder="Rótulo livre" style="flex:1;min-width:0">
-                  <button type="button" class="link perigo" data-remover-entrada="${i}" title="Remover entrada">×</button>
-                </div>
-              </td>
-              ${saidas.map((_, j) => `<td style="text-align:center"><input type="checkbox" data-marca="${i},${j}" ${marcas[`${i},${j}`] ? "checked" : ""}></td>`).join("")}
+              <td>${Util.esc(ent.rotulo)}<br><small class="ajuda">${Util.esc(ent.evento)}${ent.zona_alarme ? " — zona " + Util.esc(ent.zona_alarme) : ""}</small></td>
+              ${ce.saidas.map((sai, j) => {
+                const m = ce.marcas[`${i},${j}`];
+                let texto = "", classe = "";
+                if (m && m.manual) { classe = "cel-ce-manual"; texto = m.valor ? "X*" : "·"; }
+                else if (m && m.valor) { texto = "X"; }
+                return `<td class="${classe}" style="text-align:center;cursor:pointer" title="Clique pra ajustar manualmente" data-ce-cel="${i},${j}">${texto}</td>`;
+              }).join("")}
             </tr>
           `).join("")}</tbody>
         </table></div>
+        <small class="ajuda">X = automático (regra função↔evento, zona de alarme compatível); X* = forçado manualmente; clique numa célula pra forçar, clique de novo pra remover o ajuste e voltar ao automático.</small>
       `;
-      el.querySelector("#btn-add-entrada").addEventListener("click", () => { entradas.push({ dispositivo_id: null, rotulo_livre: "" }); desenhar(); });
-      el.querySelector("#btn-add-saida").addEventListener("click", () => { saidas.push(""); desenhar(); });
-      el.querySelectorAll("[data-remover-entrada]").forEach((b) => b.addEventListener("click", () => {
-        entradas.splice(Number(b.dataset.removerEntrada), 1);
-        marcas = Object.fromEntries(Object.entries(marcas).filter(([k]) => Number(k.split(",")[0]) !== Number(b.dataset.removerEntrada)));
-        desenhar();
-      }));
-      el.querySelectorAll("[data-remover-saida]").forEach((b) => b.addEventListener("click", () => {
-        saidas.splice(Number(b.dataset.removerSaida), 1);
-        marcas = Object.fromEntries(Object.entries(marcas).filter(([k]) => Number(k.split(",")[1]) !== Number(b.dataset.removerSaida)));
-        desenhar();
-      }));
-      el.querySelectorAll("[data-entrada-disp]").forEach((sel) => sel.addEventListener("change", () => {
-        entradas[Number(sel.dataset.entradaDisp)].dispositivo_id = sel.value || null;
-      }));
-      el.querySelectorAll("[data-entrada-rotulo]").forEach((inp) => inp.addEventListener("input", () => {
-        entradas[Number(inp.dataset.entradaRotulo)].rotulo_livre = inp.value;
-      }));
-      el.querySelectorAll("[data-saida]").forEach((inp) => inp.addEventListener("input", () => { saidas[Number(inp.dataset.saida)] = inp.value; }));
-      el.querySelectorAll("[data-marca]").forEach((cb) => cb.addEventListener("change", () => { marcas[cb.dataset.marca] = cb.checked; }));
-      el.querySelector("#btn-salvar-ce").addEventListener("click", async () => {
+      wrap.querySelectorAll("[data-ce-cel]").forEach((td) => td.addEventListener("click", async () => {
+        const [i, j] = td.dataset.ceCel.split(",").map(Number);
+        const atual = ce.marcas[`${i},${j}`];
+        const valor = !atual ? true : (!atual.manual ? false : null);
         try {
-          const salvo = await Api.salvarCausaEfeitoSdaiCircuitos(pid, diagrama.id, { entradas, saidas, marcas });
-          entradas = salvo.entradas.map((e) => ({ ...e }));
-          saidas = [...salvo.saidas];
-          marcas = { ...salvo.marcas };
-          Util.toast("Causa e efeito salva.", "ok");
+          ce = await Api.ajustarManualCausaEfeitoSdaiCircuitos(pid, diagrama.id, ce.entradas[i].chave, ce.saidas[j].chave, valor);
+          desenharMatriz();
+        } catch (err) { Util.erro(err); }
+      }));
+    }
+
+    function desenharRegras() {
+      const wrap = el.querySelector("#regras-ce");
+      const funcoes = Object.keys(ce.regras);
+      wrap.innerHTML = `
+        <div class="wrap-table compacta"><table class="grid">
+          <thead><tr><th>Função</th>${EVENTOS_MM.map((ev) => `<th>${Util.esc(ev)}</th>`).join("")}</tr></thead>
+          <tbody>${funcoes.map((f) => `
+            <tr><td>${Util.esc(f)}</td>${EVENTOS_MM.map((ev) =>
+              `<td style="text-align:center"><input type="checkbox" data-regra="${Util.esc(f)}|${Util.esc(ev)}" ${(ce.regras[f] || []).includes(ev) ? "checked" : ""}></td>`).join("")}</tr>
+          `).join("")}</tbody>
+        </table></div>
+        <div class="modal-footer" style="justify-content:flex-start;padding-left:0;margin-top:10px">
+          <button type="button" class="btn secundario pequeno" id="btn-salvar-regras">Salvar regras</button>
+        </div>
+      `;
+      wrap.querySelector("#btn-salvar-regras").addEventListener("click", async () => {
+        const regras = {};
+        wrap.querySelectorAll("[data-regra]").forEach((cb) => {
+          const [f, ev] = cb.dataset.regra.split("|");
+          (regras[f] = regras[f] || []);
+          if (cb.checked) regras[f].push(ev);
+        });
+        try {
+          ce = await Api.salvarRegrasCausaEfeitoSdaiCircuitos(pid, diagrama.id, regras);
+          Util.toast("Regras salvas.", "ok");
+          desenharMatriz();
+          desenharRegras();
         } catch (err) { Util.erro(err); }
       });
     }
@@ -1233,7 +1461,7 @@ const TelaSdaiCircuitos = (() => {
         <div class="campo span2">
           <label>Importar planilha (.xlsx)</label>
           <input type="file" id="arquivo-planilha" accept=".xlsx">
-          <small class="ajuda">Substitui áreas, dispositivos do laço, circuitos e avisadores deste diagrama pelo conteúdo da planilha (distância e corrente entram zeradas — ajuste depois nas abas Laços SLC/Circuitos NAC).</small>
+          <small class="ajuda">Substitui locais, dispositivos do laço, circuitos e avisadores deste diagrama pelo conteúdo da planilha (distância e corrente entram zeradas — ajuste depois nas abas Laços SLC/Circuitos NAC).</small>
         </div>
       </div>
       <div class="toolbar">
@@ -1267,7 +1495,7 @@ const TelaSdaiCircuitos = (() => {
           return;
         }
         resEl.innerHTML = `
-          <div class="info-box">Importado: ${r.num_areas} área(s), ${r.num_dispositivos_slc} dispositivo(s) no laço, ${r.num_circuitos} circuito(s), ${r.num_avisadores} avisador(es).</div>
+          <div class="info-box">Importado: ${r.num_areas} local(is), ${r.num_dispositivos_slc} dispositivo(s) no laço, ${r.num_circuitos} circuito(s), ${r.num_avisadores} avisador(es).</div>
           ${r.avisos.length ? `<div class="aviso-box"><strong>Avisos:</strong><ul>${r.avisos.map((a) => `<li>${Util.esc(a)}</li>`).join("")}</ul></div>` : ""}
         `;
         Util.toast("Planilha importada — abra as outras abas para ver os dados.", "ok");

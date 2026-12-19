@@ -46,12 +46,16 @@ class SdaiDiagrama(Base):
                              order_by="SdaiRevisao.ordem")
     areas = relationship("SdaiArea", cascade="all, delete-orphan", back_populates="diagrama",
                           order_by="SdaiArea.ordem")
+    zonas_alarme = relationship("SdaiZonaAlarme", cascade="all, delete-orphan", back_populates="diagrama",
+                                 order_by="SdaiZonaAlarme.ordem")
     lacos = relationship("SdaiLacoConfig", cascade="all, delete-orphan", back_populates="diagrama",
                           order_by="SdaiLacoConfig.laco")
     dispositivos_slc = relationship("SdaiSlcDispositivo", cascade="all, delete-orphan", back_populates="diagrama",
                                      order_by="SdaiSlcDispositivo.ordem")
     circuitos = relationship("SdaiCircuito", cascade="all, delete-orphan", back_populates="diagrama",
                               order_by="SdaiCircuito.ordem")
+    saidas_modulo = relationship("SdaiSaidaModulo", cascade="all, delete-orphan", back_populates="diagrama",
+                                  order_by="SdaiSaidaModulo.ordem")
     causa_efeito = relationship("SdaiCausaEfeito", cascade="all, delete-orphan", back_populates="diagrama",
                                  uselist=False)
 
@@ -76,7 +80,12 @@ class SdaiRevisao(Base):
 
 
 class SdaiArea(Base):
-    """Área do projeto (aba "Areas") — rótulo em 2 linhas usado nos desenhos."""
+    """Local de instalação (aba "Locais" da planilha do sdai_diagrama — rótulo visível no
+    desenho/tela, era "Área"). Nome da classe/tabela/FK mantido (`SdaiArea`/`sdai_areas`/
+    `area_codigo`, referenciado por circuitos, dispositivos SLC e avisadores) — renomear isso
+    puxaria uma migração de FK por todo o módulo, sem ganho nenhum pro usuário final; só o
+    rótulo apresentado mudou. `zona_deteccao`/`zona_alarme` são códigos livres que agrupam
+    locais — ver app/sdai_diagrama/normas.py pros limites validados sobre eles."""
     __tablename__ = "sdai_areas"
     __table_args__ = (UniqueConstraint("diagrama_id", "codigo", name="uq_sdai_area_codigo"),)
 
@@ -85,9 +94,28 @@ class SdaiArea(Base):
     codigo = Column(String, nullable=False)
     linha1 = Column(String, nullable=False, default="")
     linha2 = Column(String, nullable=False, default="")
+    pavimento = Column(String, nullable=False, default="")
+    area_m2 = Column(Float, nullable=True)
+    maior_dimensao_m = Column(Float, nullable=True)
+    zona_deteccao = Column(String, nullable=False, default="")
+    zona_alarme = Column(String, nullable=False, default="")
     ordem = Column(Integer, nullable=False, default=0)
 
     diagrama = relationship("SdaiDiagrama", back_populates="areas")
+
+
+class SdaiZonaAlarme(Base):
+    """Zona de alarme (aba "ZonasAlarme") — pode atender vários locais/zonas de detecção."""
+    __tablename__ = "sdai_zonas_alarme"
+    __table_args__ = (UniqueConstraint("diagrama_id", "codigo", name="uq_sdai_zona_alarme_codigo"),)
+
+    id = Column(Integer, primary_key=True)
+    diagrama_id = Column(Integer, ForeignKey("sdai_diagramas.id"), nullable=False)
+    codigo = Column(String, nullable=False)
+    descricao = Column(String, nullable=False, default="")
+    ordem = Column(Integer, nullable=False, default=0)
+
+    diagrama = relationship("SdaiDiagrama", back_populates="zonas_alarme")
 
 
 class SdaiLacoConfig(Base):
@@ -134,6 +162,7 @@ class SdaiSlcDispositivo(Base):
     modelo = Column(String, nullable=False, default="")
     campo_codigo = Column(String, nullable=False, default="")
     campo_descricao = Column(String, nullable=False, default="")
+    evento = Column(String, nullable=False, default="")  # só MM (item 8); vazio = "Alarme" (ver catalogo.EVENTO_PADRAO_MM)
     ramal = Column(String, nullable=False, default="principal")  # só relevante em classe B (T-tap)
     distancia_anterior_m = Column(Float, nullable=False, default=0.0)
     ordem = Column(Integer, nullable=False, default=0)
@@ -159,11 +188,31 @@ class SdaiCircuito(Base):
     queda_admissivel_pct = Column(Float, nullable=False, default=10.0)
     corrente_max_central_a = Column(Float, nullable=True, default=1.5)         # [VERIFICAR Tabela 1 do manual]
     resistencia_max_central_ohm = Column(Float, nullable=True, default=20.0)   # [VERIFICAR Tabela 1 do manual]
+    funcao = Column(String, nullable=False, default="")  # saída da matriz de causa e efeito (item 8): Evacuação/Alerta/Abandono de supressão
+    zonas_alarme = Column(String, nullable=False, default="")  # códigos separados por vírgula (ver catalogo.FUNCOES_NAC)
     ordem = Column(Integer, nullable=False, default=0)
 
     diagrama = relationship("SdaiDiagrama", back_populates="circuitos")
     avisadores = relationship("SdaiAvisador", cascade="all, delete-orphan", back_populates="circuito",
                                order_by="SdaiAvisador.sequencia")
+
+
+class SdaiSaidaModulo(Base):
+    """MR/MC usado como saída própria da matriz de causa e efeito (item 8), além de (ou em vez
+    de) ser origem de um circuito NAC — aponta pro id_interno do dispositivo, igual à origem de
+    um circuito NAC de módulo, pra sobreviver a reordenação/recálculo de tag (ver SdaiCircuito e
+    catalogo.atribuir_enderecos_e_tags)."""
+    __tablename__ = "sdai_saidas_modulo"
+    __table_args__ = (UniqueConstraint("diagrama_id", "dispositivo_id", name="uq_sdai_saida_modulo_dispositivo"),)
+
+    id = Column(Integer, primary_key=True)
+    diagrama_id = Column(Integer, ForeignKey("sdai_diagramas.id"), nullable=False)
+    dispositivo_id = Column(String, ForeignKey("sdai_slc_dispositivos.id_interno"), nullable=False)
+    funcao = Column(String, nullable=False, default="")  # ver catalogo.FUNCOES_MODULO
+    zonas_alarme = Column(String, nullable=False, default="")
+    ordem = Column(Integer, nullable=False, default=0)
+
+    diagrama = relationship("SdaiDiagrama", back_populates="saidas_modulo")
 
 
 class SdaiAvisador(Base):
@@ -187,10 +236,13 @@ class SdaiAvisador(Base):
 
 
 class SdaiCausaEfeito(Base):
-    """Matriz de causa e efeito (aba "CausaEfeito") — guardada como um único
-    blob JSON (`{"entradas": [...], "saidas": [...], "marcas": {"i,j": true}}`),
-    editada como grade na tela em vez de linhas normalizadas (é só isso que a
-    planilha/o gerador de diagrama também fazem)."""
+    """Matriz de causa e efeito (item 8) — CALCULADA a partir dos dados (locais/zonas,
+    dispositivos, circuitos, SdaiSaidaModulo), não mais editada livremente. Este blob JSON
+    guarda só as duas partes que continuam editáveis pelo usuário:
+    `{"regras": {funcao: [eventos]}, "manual": {"entrada|saida": true/false}}` — `regras` é a
+    tabela função->eventos (vazio = usa catalogo.REGRAS_CAUSA_EFEITO_PADRAO); `manual` é o
+    ajuste por célula que sobrepõe o valor automático (ver routers/sdai_circuitos.py,
+    calcular_causa_efeito, que monta a matriz final a partir disto + do resto do diagrama)."""
     __tablename__ = "sdai_causa_efeito"
 
     id = Column(Integer, primary_key=True)

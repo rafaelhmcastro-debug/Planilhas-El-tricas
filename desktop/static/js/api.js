@@ -179,14 +179,21 @@ const Api = (() => {
       post(`/api/projetos/${pid}/sdai-circuitos/${id}/duplicar`, { projeto_id_destino: projetoIdDestino }),
     substituirRevisoesSdaiCircuitos: (pid, id, revisoes) => put(`/api/projetos/${pid}/sdai-circuitos/${id}/revisoes`, { revisoes }),
     substituirAreasSdaiCircuitos: (pid, id, areas) => put(`/api/projetos/${pid}/sdai-circuitos/${id}/areas`, { areas }),
+    substituirZonasAlarmeSdaiCircuitos: (pid, id, zonasAlarme) =>
+      put(`/api/projetos/${pid}/sdai-circuitos/${id}/zonas-alarme`, { zonas_alarme: zonasAlarme }),
     substituirLacosSdaiCircuitos: (pid, id, lacos) => put(`/api/projetos/${pid}/sdai-circuitos/${id}/lacos`, { lacos }),
     substituirDispositivosSlcSdaiCircuitos: (pid, id, dispositivos) =>
       put(`/api/projetos/${pid}/sdai-circuitos/${id}/dispositivos-slc`, { dispositivos }),
     substituirCircuitosSdaiCircuitos: (pid, id, circuitos) => put(`/api/projetos/${pid}/sdai-circuitos/${id}/circuitos`, { circuitos }),
     substituirAvisadoresSdaiCircuitos: (pid, id, circuitoId, avisadores) =>
       put(`/api/projetos/${pid}/sdai-circuitos/${id}/circuitos/${circuitoId}/avisadores`, { avisadores }),
+    substituirSaidasModuloSdaiCircuitos: (pid, id, saidasModulo) =>
+      put(`/api/projetos/${pid}/sdai-circuitos/${id}/saidas-modulo`, { saidas_modulo: saidasModulo }),
     obterCausaEfeitoSdaiCircuitos: (pid, id) => get(`/api/projetos/${pid}/sdai-circuitos/${id}/causa-efeito`),
-    salvarCausaEfeitoSdaiCircuitos: (pid, id, dados) => put(`/api/projetos/${pid}/sdai-circuitos/${id}/causa-efeito`, dados),
+    salvarRegrasCausaEfeitoSdaiCircuitos: (pid, id, regras) =>
+      put(`/api/projetos/${pid}/sdai-circuitos/${id}/causa-efeito/regras`, { regras }),
+    ajustarManualCausaEfeitoSdaiCircuitos: (pid, id, entrada, saida, valor) =>
+      put(`/api/projetos/${pid}/sdai-circuitos/${id}/causa-efeito/manual`, { entrada, saida, valor }),
     calcularSlcSdaiCircuitos: (pid, id) => post(`/api/projetos/${pid}/sdai-circuitos/${id}/calcular-slc`),
     calcularNacSdaiCircuitos: (pid, id) => post(`/api/projetos/${pid}/sdai-circuitos/${id}/calcular-nac`),
     urlExportarPlanilhaSdaiCircuitos: (pid, id) => `/api/projetos/${pid}/sdai-circuitos/${id}/exportar-planilha.xlsx`,
